@@ -2,7 +2,9 @@
 Duz duvarlar (hareket engeli).
 
 Duvar bir dogru parcasidir. Bir drone'un bu adimdaki hareketi bir duvari
-keserse (ya da ona degerse) drone o adim yerinde kalir. Duvarlar
+keserse (ya da ona degerse) drone duvar boyunca kayar: hareket vektorunun
+duvara paralel bileseni kadar ilerler (slide_movement). Kayma da baska bir
+duvara takiliyorsa drone o adim yerinde kalir. Duvarlar
 haberlesmeyi etkilemez ve algoritmaya (SimulationContext) hic verilmez;
 ajan yalnizca kendi hareketinden etkisini hissedebilir.
 """
@@ -104,8 +106,41 @@ def movement_blocked(walls: Sequence[Wall], start: Point, end: Point) -> bool:
     return False
 
 
+def slide_movement(walls: Sequence[Wall], start: Point, end: Point) -> Point:
+    """start -> end hareketinin duvarlar uygulanmis sonucu.
+
+    Hareket hicbir duvari kesmiyorsa end doner. Kesiyorsa, carpilan her
+    duvar icin hareket vektoru duvarin yonune izdusurulur (paralel bilesen)
+    ve bu kayma baska bir duvara takilmiyorsa kayma noktasi doner. Duvara
+    dik carpan drone'un paralel bileseni sifirdir; o zaman ve hicbir kayma
+    mumkun degilse start doner (drone yerinde kalir).
+    """
+    if start == end or not walls:
+        return end
+    hits = [
+        w for w in walls
+        if segments_intersect(start, end, (w.x1, w.y1), (w.x2, w.y2))
+    ]
+    if not hits:
+        return end
+
+    mx, my = end[0] - start[0], end[1] - start[1]
+    for w in hits:
+        wx, wy = w.x2 - w.x1, w.y2 - w.y1
+        length_sq = wx * wx + wy * wy
+        if length_sq <= _EPS:
+            continue
+        t = (mx * wx + my * wy) / length_sq
+        slide = (start[0] + t * wx, start[1] + t * wy)
+        if math.hypot(slide[0] - start[0], slide[1] - start[1]) <= _EPS:
+            continue
+        if not movement_blocked(walls, start, slide):
+            return slide
+    return start
+
+
 # ---------------------------------------------------------------------- #
-# Uretim                                                                 #
+# Uretim                                                                #
 # ---------------------------------------------------------------------- #
 
 def generate_walls(

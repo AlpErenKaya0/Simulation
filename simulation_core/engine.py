@@ -51,6 +51,7 @@ from simulation_core.walls import (
     WallConfig,
     generate_walls,
     movement_blocked,
+    slide_movement,
 )
 
 
@@ -187,11 +188,19 @@ class SimulationEngine:
     def clear_walls(self) -> None:
         self.walls = []
 
-    def _blocked(self, uav: UAV, target_pos) -> bool:
-        if not self.walls:
-            return False
-        nxt = uav.get_next_position(target_pos)
-        return movement_blocked(self.walls, (uav.pos.x, uav.pos.y), (nxt.x, nxt.y))
+    def _step(self, uav: UAV, target_pos, move: Callable[[], None]) -> None:
+        """Drone'u target_pos'a dogru bir adim ilerletir. Adim bir duvari
+        keserse normal hareket (move) yerine duvar boyunca kayar; kayma da
+        mumkun degilse yerinde kalir."""
+        if self.walls:
+            start = (uav.pos.x, uav.pos.y)
+            nxt = uav.get_next_position(target_pos)
+            end = (nxt.x, nxt.y)
+            if movement_blocked(self.walls, start, end):
+                sx, sy = slide_movement(self.walls, start, end)
+                uav.pos = type(uav.pos)(sx, sy)
+                return
+        move()
 
     # ------------------------------------------------------------------ #
 
@@ -405,32 +414,30 @@ class SimulationEngine:
             # Bolge etkisi yalnizca bu hareket icin uygulanir, sonra nominal
             # hiza donulur: context'teki speed alani bolge bilgisini sizdirmaz.
             uav.speed = base_speed * self._speed_factor(uav)
-            # Duvar: bu adimin hareketi bir duvari keserse drone yerinde kalir.
+            # Duvar: bu adimin hareketi bir duvari keserse drone duvar boyunca
+            # kayar (bkz. _step / walls.slide_movement).
             try:
                 if uav.state in {"Leader", "Ground_Leader"} and uav.target is not None:
                     target_position = Position.from_vector(uav.target.pos)
-                    if self.algorithm.allow_movement(
-                        context, uav_view, target_position
-                    ) and not self._blocked(uav, uav.target.pos):
-                        uav.move_to_target()
+                    if self.algorithm.allow_movement(context, uav_view, target_position):
+                        self._step(uav, uav.target.pos, uav.move_to_target)
                 elif uav.state == "Relay" and hasattr(uav, "target_position"):
                     target_position = Position.from_vector(uav.target_position)
                     if self.algorithm.allow_movement(context, uav_view, target_position):
-                        if not self._blocked(uav, uav.target_position):
-                            uav.move_to_position(uav.target_position)
+                        self._step(
+                            uav,
+                            uav.target_position,
+                            lambda: uav.move_to_position(uav.target_position),
+                        )
                     elif uav.my_leader is not None:
                         leader_position = Position.from_vector(uav.my_leader.pos)
-                        if self.algorithm.allow_movement(
-                            context, uav_view, leader_position
-                        ) and not self._blocked(uav, uav.my_leader.pos):
-                            uav.move_to_leader()
+                        if self.algorithm.allow_movement(context, uav_view, leader_position):
+                            self._step(uav, uav.my_leader.pos, uav.move_to_leader)
                 elif uav.state == "Slave" and uav.my_leader is not None:
                     if Distance.distance_between(uav, uav.my_leader) > self.environment.comm_thr * 0.8:
                         leader_position = Position.from_vector(uav.my_leader.pos)
-                        if self.algorithm.allow_movement(
-                            context, uav_view, leader_position
-                        ) and not self._blocked(uav, uav.my_leader.pos):
-                            uav.move_to_leader()
+                        if self.algorithm.allow_movement(context, uav_view, leader_position):
+                            self._step(uav, uav.my_leader.pos, uav.move_to_leader)
             finally:
                 uav.speed = base_speed
 
