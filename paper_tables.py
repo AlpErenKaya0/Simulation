@@ -148,7 +148,7 @@ class Doc:
                          .replace("<", r"$<$").replace("–", "--").replace("×", r"$\times$"))
         t = [r"\begin{table*}[t]", r"\centering\small",
              rf"\caption{{{esc(title)}}}", rf"\label{{tab:t{num}}}",
-             r"\begin{tabular}{" + "l" * 2 + "r" * (len(header) - 2) + "}", r"\toprule",
+             r"\resizebox{\textwidth}{!}{%", r"\begin{tabular}{" + "l" * 2 + "r" * (len(header) - 2) + "}", r"\toprule",
              " & ".join(esc(h) for h in header) + r" \\", r"\midrule"]
         last = None
         for r in rows:
@@ -160,7 +160,7 @@ class Doc:
             if cells[0]:
                 last = cells[0]
             t.append(" & ".join(esc(c) for c in cells) + r" \\")
-        t += [r"\bottomrule", r"\end{tabular}",
+        t += [r"\bottomrule", r"\end{tabular}}",
               rf"\par\smallskip\footnotesize {esc(note)}", r"\end{table*}", ""]
         self.tex.append("\n".join(t))
 
@@ -325,7 +325,7 @@ def main():
     with open(os.path.join(pdir, "tablolar.md"), "w", encoding="utf-8") as f:
         f.write(head + "\n" + "\n".join(doc.md))
     with open(os.path.join(pdir, "tablolar.tex"), "w", encoding="utf-8") as f:
-        f.write("% \\usepackage{booktabs} gerekir\n" + "\n".join(doc.tex))
+        f.write("% Gerekli paketler: booktabs, graphicx\n" + "\n".join(doc.tex))
     print(f"Yazildi: {pdir}/tablolar.md, {pdir}/tablolar.tex")
 
 

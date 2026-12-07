@@ -302,27 +302,18 @@ def _make_engine(env_name: str, args: dict):
     from simulation_core.config import SimulationConfig
     from simulation_core.engine import SimulationEngine
     from simulation_core.slow_zones import SlowZoneConfig
-    from simulation_core.walls import WallConfig, movement_blocked, slide_movement
+    from simulation_core.walls import WallConfig
 
     class BenchEngine(SimulationEngine):
-        """Duvar temaslarini sayan motor (hareket mantigi engine._step ile ayni)."""
+        """Duvar temaslarini sayan motor (hareket mantigi engine._step'in kendisi)."""
 
         wall_hits = 0
         wall_stalls = 0
 
-        def _step(self, uav, target_pos, move):
-            if self.walls:
-                start = (uav.pos.x, uav.pos.y)
-                nxt = uav.get_next_position(target_pos)
-                end = (nxt.x, nxt.y)
-                if movement_blocked(self.walls, start, end):
-                    self.wall_hits += 1
-                    sx, sy = slide_movement(self.walls, start, end)
-                    if (sx, sy) == start:
-                        self.wall_stalls += 1
-                    uav.pos = type(uav.pos)(sx, sy)
-                    return
-            move()
+        def _on_wall_contact(self, stalled: bool) -> None:
+            self.wall_hits += 1
+            if stalled:
+                self.wall_stalls += 1
 
     walls, zones = ENV_FLAGS[env_name]
     engine = BenchEngine(comm_thr=args["comm_thr"])

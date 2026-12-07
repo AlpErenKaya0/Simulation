@@ -2,11 +2,20 @@
 Duz duvarlar (hareket engeli).
 
 Duvar bir dogru parcasidir. Bir drone'un bu adimdaki hareketi bir duvari
-keserse (ya da ona degerse) drone duvar boyunca kayar: hareket vektorunun
-duvara paralel bileseni kadar ilerler (slide_movement). Kayma da baska bir
-duvara takiliyorsa drone o adim yerinde kalir. Duvarlar
-haberlesmeyi etkilemez ve algoritmaya (SimulationContext) hic verilmez;
-ajan yalnizca kendi hareketinden etkisini hissedebilir.
+keserse (ya da ona degerse) drone duvar boyunca tam hizla kayar
+(wall_aware_step):
+
+- Kayma yonu ilk temasta hareketin duvara paralel bileseninin isaretidir.
+  Dik carpmada (paralel bilesen ~0) hedefe giden yolu kisa tutan duvar
+  ucu secilir; drone durmaz.
+- Secilen yon hatirlanir (WallFollow). Drone'dan hedefe giden dogru o
+  duvari kestigi surece ayni yonde kaymaya devam eder. Boylece hedefin
+  duvar uzerindeki dik izdusumune cekilip orada donma (salinim) olmaz.
+- Kayma baska bir duvara takilirsa ters yon denenir; o da tikaliysa
+  drone o adim yerinde kalir.
+
+Duvarlar haberlesmeyi etkilemez ve algoritmaya (SimulationContext) hic
+verilmez; ajan yalnizca kendi hareketinden etkisini hissedebilir.
 """
 
 from __future__ import annotations
@@ -14,7 +23,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass
-from typing import List, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 Point = Tuple[float, float]
 _EPS = 1e-9
@@ -106,37 +115,101 @@ def movement_blocked(walls: Sequence[Wall], start: Point, end: Point) -> bool:
     return False
 
 
-def slide_movement(walls: Sequence[Wall], start: Point, end: Point) -> Point:
-    """start -> end hareketinin duvarlar uygulanmis sonucu.
+@dataclass(frozen=True)
+class WallFollow:
+    """Bir drone'un su an dolastigi duvar ve kayma yonu.
+    sign=+1: (x1,y1) -> (x2,y2) yonu, sign=-1: tersi."""
 
-    Hareket hicbir duvari kesmiyorsa end doner. Kesiyorsa, carpilan her
-    duvar icin hareket vektoru duvarin yonune izdusurulur (paralel bilesen)
-    ve bu kayma baska bir duvara takilmiyorsa kayma noktasi doner. Duvara
-    dik carpan drone'un paralel bileseni sifirdir; o zaman ve hicbir kayma
-    mumkun degilse start doner (drone yerinde kalir).
+    wall: Wall
+    sign: int
+
+
+def _crosses(wall: Wall, a: Point, b: Point) -> bool:
+    return segments_intersect(a, b, (wall.x1, wall.y1), (wall.x2, wall.y2))
+
+
+def _try_slide(
+    walls: Sequence[Wall],
+    start: Point,
+    wall: Wall,
+    signs: Sequence[int],
+    step: float,
+) -> Optional[Tuple[Point, WallFollow]]:
+    wx, wy = wall.x2 - wall.x1, wall.y2 - wall.y1
+    length = math.hypot(wx, wy)
+    if length <= _EPS or step <= _EPS:
+        return None
+    ux, uy = wx / length, wy / length
+    for sign in signs:
+        slide = (start[0] + sign * ux * step, start[1] + sign * uy * step)
+        if not movement_blocked(walls, start, slide):
+            return slide, WallFollow(wall, sign)
+    return None
+
+
+def _detour_sign(wall: Wall, start: Point, goal: Point) -> int:
+    """Hedefe giden yolu (start -> duvar ucu -> goal) kisa tutan yon."""
+    via1 = math.hypot(wall.x1 - start[0], wall.y1 - start[1]) + math.hypot(
+        goal[0] - wall.x1, goal[1] - wall.y1
+    )
+    via2 = math.hypot(wall.x2 - start[0], wall.y2 - start[1]) + math.hypot(
+        goal[0] - wall.x2, goal[1] - wall.y2
+    )
+    return 1 if via2 <= via1 else -1
+
+
+def wall_aware_step(
+    walls: Sequence[Wall],
+    start: Point,
+    end: Point,
+    goal: Point,
+    follow: Optional[WallFollow] = None,
+) -> Tuple[Point, Optional[WallFollow]]:
+    """Duvarlar uygulanmis tek adim.
+
+    start -> end: hedefe (goal) dogru nominal tek adim.
+    follow: drone'un onceki adimdan kalan duvar dolasma durumu.
+
+    Doner: (yeni konum, yeni follow). follow None ve konum == end ise
+    adim duvardan etkilenmemistir (normal hareket uygulanmali).
     """
-    if start == end or not walls:
-        return end
-    hits = [
-        w for w in walls
-        if segments_intersect(start, end, (w.x1, w.y1), (w.x2, w.y2))
-    ]
+    if not walls or start == end:
+        return end, None
+    step = math.hypot(end[0] - start[0], end[1] - start[1])
+
+    # Dolasma surerken: hedefe bakan dogru hala o duvari kesiyorsa ayni
+    # yonde kaymaya devam et (bir sonraki adim engellenmese bile; aksi
+    # halde drone duvarin ortasina geri doner ve salinir).
+    if follow is not None and follow.wall in walls and _crosses(follow.wall, start, goal):
+        res = _try_slide(walls, start, follow.wall, (follow.sign, -follow.sign), step)
+        if res is not None:
+            return res
+        return start, follow
+
+    hits = [w for w in walls if _crosses(w, start, end)]
     if not hits:
-        return end
+        return end, None
 
     mx, my = end[0] - start[0], end[1] - start[1]
     for w in hits:
         wx, wy = w.x2 - w.x1, w.y2 - w.y1
-        length_sq = wx * wx + wy * wy
-        if length_sq <= _EPS:
+        length = math.hypot(wx, wy)
+        if length <= _EPS:
             continue
-        t = (mx * wx + my * wy) / length_sq
-        slide = (start[0] + t * wx, start[1] + t * wy)
-        if math.hypot(slide[0] - start[0], slide[1] - start[1]) <= _EPS:
-            continue
-        if not movement_blocked(walls, start, slide):
-            return slide
-    return start
+        along = (mx * wx + my * wy) / length  # hareketin duvara paralel bileseni
+        if abs(along) > _EPS * max(step, 1.0):
+            first = 1 if along > 0 else -1
+        else:
+            first = _detour_sign(w, start, goal)  # dik carpma
+        res = _try_slide(walls, start, w, (first, -first), step)
+        if res is not None:
+            return res
+    return start, None
+
+
+def slide_movement(walls: Sequence[Wall], start: Point, end: Point) -> Point:
+    """Hafizasiz tek adim (geriye uyumluluk): hedef olarak end alinir."""
+    return wall_aware_step(walls, start, end, end)[0]
 
 
 # ---------------------------------------------------------------------- #

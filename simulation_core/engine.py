@@ -49,9 +49,9 @@ from simulation_core.slow_zones import (
 from simulation_core.walls import (
     Wall,
     WallConfig,
+    WallFollow,
     generate_walls,
-    movement_blocked,
-    slide_movement,
+    wall_aware_step,
 )
 
 
@@ -72,6 +72,8 @@ class SimulationEngine:
         # Duvarlar: algoritmaya verilmez, yalnizca hareketi engeller.
         self.wall_config: Optional[WallConfig] = None
         self.walls: List[Wall] = []
+        # Drone basina duvar dolasma durumu (uav_no -> WallFollow).
+        self._wall_follow: Dict[int, WallFollow] = {}
 
     @property
     def goals(self) -> List[Goal]:
@@ -167,6 +169,7 @@ class SimulationEngine:
         if config is not None:
             config.validate()
         self.wall_config = config
+        self._wall_follow = {}
         if config is None or not config.enabled:
             self.walls = []
 
@@ -174,6 +177,7 @@ class SimulationEngine:
         """Mevcut drone, hedef ve ground'dan uzak duvarlar uretir.
         Sahne (drone/hedef) olusturulduktan SONRA cagrilmali."""
         config = self.wall_config
+        self._wall_follow = {}
         if config is None or not config.enabled:
             self.walls = []
             return self.walls
@@ -187,20 +191,30 @@ class SimulationEngine:
 
     def clear_walls(self) -> None:
         self.walls = []
+        self._wall_follow = {}
 
     def _step(self, uav: UAV, target_pos, move: Callable[[], None]) -> None:
         """Drone'u target_pos'a dogru bir adim ilerletir. Adim bir duvari
-        keserse normal hareket (move) yerine duvar boyunca kayar; kayma da
-        mumkun degilse yerinde kalir."""
+        keserse (ya da drone bir duvari dolasiyorsa) normal hareket (move)
+        yerine duvar boyunca tam hizla kayar; dik carpmada da kayar. Hicbir
+        yone kayamiyorsa yerinde kalir (bkz. walls.wall_aware_step)."""
         if self.walls:
             start = (uav.pos.x, uav.pos.y)
             nxt = uav.get_next_position(target_pos)
             end = (nxt.x, nxt.y)
-            if movement_blocked(self.walls, start, end):
-                sx, sy = slide_movement(self.walls, start, end)
-                uav.pos = type(uav.pos)(sx, sy)
+            goal = (float(target_pos.x), float(target_pos.y))
+            follow = self._wall_follow.pop(uav.uav_no, None)
+            point, follow = wall_aware_step(self.walls, start, end, goal, follow)
+            if follow is not None:
+                self._wall_follow[uav.uav_no] = follow
+            if follow is not None or point != end:
+                self._on_wall_contact(stalled=point == start)
+                uav.pos = type(uav.pos)(point[0], point[1])
                 return
         move()
+
+    def _on_wall_contact(self, stalled: bool) -> None:
+        """Duvar hareketi etkilediginde cagrilir (olcum icin kanca)."""
 
     # ------------------------------------------------------------------ #
 
@@ -228,6 +242,7 @@ class SimulationEngine:
         self.start_time = None
         self.slow_zones = []
         self.walls = []
+        self._wall_follow = {}
         self.algorithm.reset()
 
     def start_simulation(self) -> None:
@@ -245,6 +260,7 @@ class SimulationEngine:
             and self.wall_config.regenerate_on_start
         ):
             self.generate_walls()
+        self._wall_follow = {}
         self.simulation_running = True
         self.start_time = time.time()
         self.algorithm.reset()
@@ -294,6 +310,7 @@ class SimulationEngine:
     def load_from_dict(self, data: Dict[str, object]) -> None:
         self.stop_simulation()
         self.environment.load_from_dict(data, self.uav_types)
+        self._wall_follow = {}
         self.algorithm.reset()
 
     def _build_context(

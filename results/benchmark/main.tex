@@ -1,0 +1,1017 @@
+\documentclass[10pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,landscape,margin=1.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amssymb}
+\DeclareUnicodeCharacter{2192}{\ensuremath{\rightarrow}}
+\DeclareUnicodeCharacter{2212}{\ensuremath{-}}
+\DeclareUnicodeCharacter{00B3}{\ensuremath{^3}}
+\DeclareUnicodeCharacter{2713}{\checkmark}
+\setlength{\tabcolsep}{4pt}
+
+\begin{document}
+
+\section*{Makale tablolar\i{} (özet)}
+\begin{table*}[t]
+\centering\small
+\caption{\%100 tamamlama oranı (tüm hedefler, ağ kopmadan ziyaret edildi)}
+\label{tab:t1}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrr}
+\toprule
+Ortam & Algoritma & 1 hedef: Başarı \% & 10 hedef: Başarı \% & 100 hedef: Başarı \% & Kopma \% & Zaman aşımı \% \\
+\midrule
+Serbest & DQN (ortama özel) & 99.9 $\pm$ 0.1 & 85.4 $\pm$ 1.2 & 0.1 $\pm$ 0.1 & 36.6 $\pm$ 0.3 & 1.6 $\pm$ 0.3 \\
+ & Greedy & 28.6 $\pm$ 2.3 & 0.4 $\pm$ 0.2 & 0.0 & 90.3 $\pm$ 0.8 & 0.0 \\
+ & Bağlantı-korumalı$^\dagger$ & 100.0 & 100.0 & 100.0 & 0.0 & 0.0 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 89.5 $\pm$ 1.6 & 57.7 $\pm$ 2.0 & 0.1 $\pm$ 0.1 & 34.5 $\pm$ 0.8 & 16.4 $\pm$ 0.8 \\
+ & DQN (temel model) & 91.2 $\pm$ 1.6 & 53.9 $\pm$ 2.2 & 0.0 $\pm$ 0.0 & 41.5 $\pm$ 0.6 & 10.1 $\pm$ 0.8 \\
+ & Greedy & 27.4 $\pm$ 2.3 & 0.2 $\pm$ 0.2 & 0.0 & 89.5 $\pm$ 0.8 & 1.3 $\pm$ 0.3 \\
+ & Bağlantı-korumalı$^\dagger$ & 92.0 $\pm$ 1.5 & 57.4 $\pm$ 2.4 & 17.1 $\pm$ 1.6 & 3.2 $\pm$ 0.3 & 41.3 $\pm$ 1.3 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 95.0 $\pm$ 0.9 & 56.7 $\pm$ 1.7 & 24.2 $\pm$ 1.3 & 30.1 $\pm$ 0.8 & 11.3 $\pm$ 0.4 \\
+ & DQN (temel model) & 94.5 $\pm$ 1.1 & 66.8 $\pm$ 1.8 & 0.0 & 44.5 $\pm$ 0.7 & 1.7 $\pm$ 0.3 \\
+ & Greedy & 28.6 $\pm$ 2.3 & 0.4 $\pm$ 0.2 & 0.0 & 90.3 $\pm$ 0.8 & 0.0 \\
+ & Bağlantı-korumalı$^\dagger$ & 100.0 & 100.0 & 100.0 & 0.0 & 0.0 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 90.8 $\pm$ 1.5 & 54.0 $\pm$ 2.1 & 0.1 $\pm$ 0.1 & 21.3 $\pm$ 0.8 & 30.4 $\pm$ 0.8 \\
+ & DQN (temel model) & 86.4 $\pm$ 1.8 & 43.1 $\pm$ 2.1 & 0.0 & 47.4 $\pm$ 0.8 & 9.4 $\pm$ 0.8 \\
+ & Greedy & 27.4 $\pm$ 2.3 & 0.2 $\pm$ 0.1 & 0.0 & 89.5 $\pm$ 0.8 & 1.3 $\pm$ 0.3 \\
+ & Bağlantı-korumalı$^\dagger$ & 92.0 $\pm$ 1.5 & 58.1 $\pm$ 2.4 & 16.4 $\pm$ 1.5 & 3.1 $\pm$ 0.3 & 41.4 $\pm$ 1.2 \\
+\bottomrule
+\end{tabular}}
+\par\smallskip\footnotesize Değerler, 1000 ortak dünya üzerinden ortalama $\pm$ \%95 güven aralığı yarı genişliğidir. Her dünyada önce 4 drone konfigürasyonunun (2, 3, 5, 10) ortalaması alınmış, istatistik birimi olarak dünya kullanılmıştır. $^\dagger$ Bağlantı-korumalı taban algoritma her adımda merkezi bir bağlantı kontrolüyle ağı koparacak hareketleri engeller (güvenlik kalkanı); DQN ajanlarında böyle bir kalkan yoktur. Kopma ve zaman aşımı tüm hedef sayılarının ortalamasıdır.
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering\small
+\caption{10 hedefli görevde sonuç dağılımı ve başarısızlık nedenleri}
+\label{tab:t2}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrr}
+\toprule
+Ortam & Algoritma & Başarı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 85.4 $\pm$ 1.2 & 9.8 $\pm$ 0.9 & 4.9 $\pm$ 0.8 & 93.3 $\pm$ 0.6 & 1.1 $\pm$ 0.1 \\
+ & Greedy & 0.4 $\pm$ 0.2 & 99.6 $\pm$ 0.2 & 0.0 & 14.0 $\pm$ 0.7 & 7.6 $\pm$ 0.3 \\
+ & Bağlantı-korumalı$^\dagger$ & 100.0 & 0.0 & 0.0 & 100.0 & 15.6 $\pm$ 0.2 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 57.7 $\pm$ 2.0 & 30.6 $\pm$ 1.6 & 11.8 $\pm$ 1.4 & 83.8 $\pm$ 0.9 & 1.2 $\pm$ 0.1 \\
+ & DQN (temel model) & 53.9 $\pm$ 2.2 & 22.9 $\pm$ 1.5 & 23.3 $\pm$ 1.9 & 82.6 $\pm$ 1.0 & 1.5 $\pm$ 0.1 \\
+ & Greedy & 0.2 $\pm$ 0.2 & 99.4 $\pm$ 0.3 & 0.4 $\pm$ 0.2 & 13.6 $\pm$ 0.7 & 7.6 $\pm$ 0.3 \\
+ & Bağlantı-korumalı$^\dagger$ & 57.4 $\pm$ 2.4 & 3.4 $\pm$ 0.6 & 39.2 $\pm$ 2.3 & 86.7 $\pm$ 1.0 & 14.9 $\pm$ 0.3 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 56.7 $\pm$ 1.7 & 32.0 $\pm$ 1.5 & 11.3 $\pm$ 0.8 & 82.3 $\pm$ 0.9 & 0.9 $\pm$ 0.1 \\
+ & DQN (temel model) & 66.8 $\pm$ 1.8 & 28.0 $\pm$ 1.6 & 5.2 $\pm$ 0.8 & 86.0 $\pm$ 0.9 & 1.5 $\pm$ 0.1 \\
+ & Greedy & 0.4 $\pm$ 0.2 & 99.6 $\pm$ 0.2 & 0.0 & 13.7 $\pm$ 0.8 & 7.6 $\pm$ 0.3 \\
+ & Bağlantı-korumalı$^\dagger$ & 100.0 & 0.0 & 0.0 & 100.0 & 15.8 $\pm$ 0.2 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 54.0 $\pm$ 2.1 & 28.6 $\pm$ 1.6 & 17.4 $\pm$ 1.5 & 82.0 $\pm$ 1.0 & 1.3 $\pm$ 0.1 \\
+ & DQN (temel model) & 43.1 $\pm$ 2.1 & 35.4 $\pm$ 1.7 & 21.4 $\pm$ 1.7 & 77.2 $\pm$ 1.1 & 1.8 $\pm$ 0.1 \\
+ & Greedy & 0.2 $\pm$ 0.1 & 99.5 $\pm$ 0.2 & 0.4 $\pm$ 0.2 & 13.3 $\pm$ 0.7 & 7.6 $\pm$ 0.3 \\
+ & Bağlantı-korumalı$^\dagger$ & 58.1 $\pm$ 2.4 & 2.9 $\pm$ 0.6 & 39.0 $\pm$ 2.3 & 86.8 $\pm$ 1.0 & 15.2 $\pm$ 0.3 \\
+\bottomrule
+\end{tabular}}
+\par\smallskip\footnotesize Değerler, 1000 ortak dünya üzerinden ortalama $\pm$ \%95 güven aralığı yarı genişliğidir. Her dünyada önce 4 drone konfigürasyonunun (2, 3, 5, 10) ortalaması alınmış, istatistik birimi olarak dünya kullanılmıştır. $^\dagger$ Bağlantı-korumalı taban algoritma her adımda merkezi bir bağlantı kontrolüyle ağı koparacak hareketleri engeller (güvenlik kalkanı); DQN ajanlarında böyle bir kalkan yoktur. Başarı + Kopma + Zaman aşımı = \%100. Riskli adım: ağın kritik (köprü) bağlantısının eşiğe yakın olduğu drone-adımı oranı.
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering\small
+\caption{Eşleştirilmiş verimlilik: DQN (ortama özel) ve Bağlantı-korumalı'nın ikisinin de tamamladığı dünyalar}
+\label{tab:t3}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrr}
+\toprule
+Ortam & Hedef & Ortak dünya & Süre DQN (adım) & Süre B-K$^\dagger$ (adım) & $\Delta$Süre \% & p & Yol/hedef DQN (px) & Yol/hedef B-K$^\dagger$ (px) & $\Delta$Yol \% & p \\
+\midrule
+Serbest & 1 & 1000 & 68 & 55 & +22.3 & $<$0.001 & 1119 & 502 & +122.9 & $<$0.001 \\
+ & 10 & 996 & 511 & 277 & +84.5 & $<$0.001 & 778 & 426 & +82.5 & $<$0.001 \\
+ & 100 & 6 & -- & -- & -- & -- & -- & -- & -- & -- \\
+\midrule
+Duvarlı & 1 & 938 & 90 & 57 & +57.4 & $<$0.001 & 1121 & 488 & +129.8 & $<$0.001 \\
+ & 10 & 668 & 492 & 284 & +73.1 & $<$0.001 & 865 & 430 & +101.1 & $<$0.001 \\
+ & 100 & 1 & -- & -- & -- & -- & -- & -- & -- & -- \\
+\midrule
+Rüzgârlı & 1 & 998 & 108 & 66 & +63.9 & $<$0.001 & 1099 & 499 & +120.2 & $<$0.001 \\
+ & 10 & 934 & 675 & 314 & +114.9 & $<$0.001 & 943 & 439 & +115.0 & $<$0.001 \\
+ & 100 & 677 & 2163 & 773 & +179.8 & $<$0.001 & 361 & 151 & +138.7 & $<$0.001 \\
+\midrule
+Duvar+Rüzgâr & 1 & 938 & 110 & 68 & +60.9 & $<$0.001 & 1242 & 489 & +154.2 & $<$0.001 \\
+ & 10 & 645 & 712 & 319 & +123.1 & $<$0.001 & 960 & 440 & +118.2 & $<$0.001 \\
+ & 100 & 0 & -- & -- & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}}
+\par\smallskip\footnotesize Yalnızca iki algoritmanın da aynı dünyada ve aynı drone sayısında \%100 tamamladığı bölümler karşılaştırılmıştır; böylece süre ve yol farkı, başarı oranı farkından etkilenmez. Süre: tamamlama adımı. Yol/hedef: tüm drone'ların toplam yolu / hedef sayısı. $\Delta$ negatif → DQN daha verimli. p: dünya düzeyinde Wilcoxon işaretli sıra testi, Holm--Bonferroni düzeltmeli. --: ortak başarılı dünya sayısı 10'dan az.
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering\small
+\caption{Ödül fonksiyonuna göre ceza ve ödül ayrışımı}
+\label{tab:t4}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrr}
+\toprule
+Ortam & Algoritma & Ceza/adım $\times$10³ (1H) & Ceza/adım $\times$10³ (10H) & Ceza/adım $\times$10³ (100H) & Adım cezası/bölüm (10H) & Kopma cezası/bölüm (10H) & Toplam ödül/bölüm (10H) \\
+\midrule
+Serbest & DQN (ortama özel) & -2.12 & -3.83 & -508.77 & -1.28 $\pm$ 0.06 & -1.17 $\pm$ 0.12 & 11.14 $\pm$ 0.24 \\
+ & Greedy & -142.62 & -497.04 & -3051.63 & -0.06 $\pm$ 0.00 & -15.57 $\pm$ 0.08 & -14.21 $\pm$ 0.16 \\
+ & Bağlantı-korumalı$^\dagger$ & -2.00 & -2.00 & -2.00 & -0.55 $\pm$ 0.01 & 0.00 & 14.45 $\pm$ 0.01 \\
+\midrule
+Duvarlı & DQN (ortama özel) & -3.06 & -6.07 & -30.19 & -1.74 $\pm$ 0.10 & -3.55 $\pm$ 0.19 & 5.96 $\pm$ 0.38 \\
+ & DQN (temel model) & -2.52 & -4.01 & -452.80 & -2.63 $\pm$ 0.13 & -2.64 $\pm$ 0.19 & 5.69 $\pm$ 0.41 \\
+ & Greedy & -32.95 & -324.81 & -2697.90 & -0.10 $\pm$ 0.02 & -15.57 $\pm$ 0.08 & -14.30 $\pm$ 0.15 \\
+ & Bağlantı-korumalı$^\dagger$ & -2.03 & -2.21 & -2.68 & -3.48 $\pm$ 0.17 & -0.36 $\pm$ 0.06 & 7.70 $\pm$ 0.38 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & -5.18 & -5.56 & -18.50 & -1.90 $\pm$ 0.06 & -3.38 $\pm$ 0.17 & 5.79 $\pm$ 0.33 \\
+ & DQN (temel model) & -7.68 & -6.66 & -526.76 & -1.35 $\pm$ 0.06 & -3.16 $\pm$ 0.19 & 7.43 $\pm$ 0.36 \\
+ & Greedy & -124.74 & -458.26 & -2836.32 & -0.07 $\pm$ 0.00 & -15.60 $\pm$ 0.08 & -14.28 $\pm$ 0.16 \\
+ & Bağlantı-korumalı$^\dagger$ & -2.00 & -2.00 & -2.00 & -0.63 $\pm$ 0.01 & 0.00 & 14.37 $\pm$ 0.01 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & -2.64 & -4.84 & -10.32 & -2.42 $\pm$ 0.10 & -3.44 $\pm$ 0.20 & 5.04 $\pm$ 0.41 \\
+ & DQN (temel model) & -3.72 & -5.24 & -461.26 & -2.52 $\pm$ 0.12 & -4.09 $\pm$ 0.21 & 3.26 $\pm$ 0.41 \\
+ & Greedy & -31.95 & -326.74 & -2590.01 & -0.10 $\pm$ 0.02 & -15.62 $\pm$ 0.08 & -14.38 $\pm$ 0.15 \\
+ & Bağlantı-korumalı$^\dagger$ & -2.03 & -2.18 & -2.72 & -3.51 $\pm$ 0.17 & -0.31 $\pm$ 0.06 & 7.77 $\pm$ 0.38 \\
+\bottomrule
+\end{tabular}}
+\par\smallskip\footnotesize Tüm algoritmalar ajanın ödül fonksiyonuyla aynı biçimde puanlanmıştır: adım başına −0.002, hedef başına +1, başarı +5, kopma −(2 + kalan hedef + 5). Ceza/adım = (tüm bölümlerin toplam cezası) / (toplam adım); yalnız adım maliyeti varsa −2.00 olur, daha negatif değerler kopma cezasından gelir. Sağdaki üç sütun bölüm başına ortalama $\pm$ \%95 GA.
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering\small
+\caption{Drone sayısına göre \%100 tamamlama oranı (10 hedef)}
+\label{tab:t5}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrr}
+\toprule
+Ortam & Algoritma & 2 drone & 3 drone & 5 drone & 10 drone \\
+\midrule
+Serbest & DQN (ortama özel) & 89.5 [87.4, 91.3] & 83.2 [80.8, 85.4] & 86.1 [83.8, 88.1] & 82.8 [80.3, 85.0] \\
+ & Bağlantı-korumalı$^\dagger$ & 100.0 [99.6, 100.0] & 100.0 [99.6, 100.0] & 100.0 [99.6, 100.0] & 100.0 [99.6, 100.0] \\
+\midrule
+Duvarlı & DQN (ortama özel) & 50.0 [46.9, 53.1] & 58.4 [55.3, 61.4] & 62.1 [59.1, 65.1] & 60.2 [57.1, 63.2] \\
+ & Bağlantı-korumalı$^\dagger$ & 57.2 [54.1, 60.2] & 55.0 [51.9, 58.1] & 58.7 [55.6, 61.7] & 58.6 [55.5, 61.6] \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 46.6 [43.5, 49.7] & 65.5 [62.5, 68.4] & 64.9 [61.9, 67.8] & 49.9 [46.8, 53.0] \\
+ & Bağlantı-korumalı$^\dagger$ & 100.0 [99.6, 100.0] & 100.0 [99.6, 100.0] & 100.0 [99.6, 100.0] & 100.0 [99.6, 100.0] \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 45.2 [42.1, 48.3] & 56.8 [53.7, 59.8] & 55.6 [52.5, 58.7] & 58.6 [55.5, 61.6] \\
+ & Bağlantı-korumalı$^\dagger$ & 56.7 [53.6, 59.7] & 54.7 [51.6, 57.8] & 60.0 [56.9, 63.0] & 61.0 [57.9, 64.0] \\
+\bottomrule
+\end{tabular}}
+\par\smallskip\footnotesize Her hücre N=1000 bağımsız dünya; köşeli parantez \%95 Wilson güven aralığı. Drone kümeleri iç içedir (3 drone = 5 drone'un ilk 3'ü), bu yüzden sütunlar aynı dünyaları paylaşır. Eğitimde en fazla 6 drone görüldüğünden 10 drone sütunu genelleme testidir.
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering\small
+\caption{Ablasyon: ortama özel ince ayarın etkisi (DQN ortama özel − DQN temel model)}
+\label{tab:t6}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrr}
+\toprule
+Ortam & Hedef & Ortama özel \% & Temel model \% & $\Delta$Başarı (pp) & p (Holm) & $\Delta$Kopma (pp) & $\Delta$Zaman aşımı (pp) \\
+\midrule
+Duvarlı & 1 & 89.5 & 91.2 & -1.8 $\pm$ 0.8 & $<$0.001 & +2.2 & -0.4 \\
+ & 10 & 57.7 & 53.9 & +3.8 $\pm$ 2.0 & 0.001 & +7.7 & -11.5 \\
+ & 100 & 0.1 & 0.0 & +0.0 $\pm$ 0.1 & 0.564 & -30.9 & +30.9 \\
+\midrule
+Rüzgârlı & 1 & 95.0 & 94.5 & +0.5 $\pm$ 0.8 & 0.440 & -0.9 & +0.3 \\
+ & 10 & 56.7 & 66.8 & -10.1 $\pm$ 2.1 & $<$0.001 & +4.0 & +6.1 \\
+ & 100 & 24.2 & 0.0 & +24.2 $\pm$ 1.3 & $<$0.001 & -46.4 & +22.2 \\
+\midrule
+Duvar+Rüzgâr & 1 & 90.8 & 86.4 & +4.3 $\pm$ 1.2 & $<$0.001 & -4.3 & -0.1 \\
+ & 10 & 54.0 & 43.1 & +10.9 $\pm$ 2.1 & $<$0.001 & -6.9 & -4.0 \\
+ & 100 & 0.1 & 0.0 & +0.1 $\pm$ 0.1 & 0.136 & -67.0 & +66.9 \\
+\bottomrule
+\end{tabular}}
+\par\smallskip\footnotesize Değerler, 1000 ortak dünya üzerinden ortalama $\pm$ \%95 güven aralığı yarı genişliğidir. Her dünyada önce 4 drone konfigürasyonunun (2, 3, 5, 10) ortalaması alınmış, istatistik birimi olarak dünya kullanılmıştır. p: dünya düzeyinde eşleştirilmiş t-testi, Holm--Bonferroni düzeltmeli. Pozitif $\Delta$Başarı → ince ayar faydalı; negatif $\Delta$Kopma → ince ayar kopmayı azaltmış.
+\end{table*}\clearpage
+\section*{Ek: tüm konfigürasyonlar (ayrıntılı)}
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Ortam bazında genel özet — 4$\times$3 drone/hedef konfigürasyonunun eşit ağırlıklı ortalaması, konfigürasyon başına N=1000 (yer istasyonu: yok).}
+\label{tab:overview_off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrr}
+\toprule
+Ortam & Algoritma & \%100 Tamamlama \% & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Hedef/100 adım & Yol/hedef (px) & Ceza/adım ($\times$10$^3$) \\
+\midrule
+Serbest & DQN (ortama özel) & 61.8 & 38.2 & 36.6 & 1.6 & 68.8 & 4.45 & 707 & -560.25 \\
+ & DQN (temel model) & 61.8 & 38.2 & 36.6 & 1.6 & 68.8 & 4.45 & 707 & -560.25 \\
+ & Greedy & 9.7 & 90.3 & 90.3 & 0.0 & 17.6 & 11.97 & 235 & -1937.34 \\
+ & Bağlantı-korumalı & 100.0 & 0.0 & 0.0 & 0.0 & 100.0 & 7.43 & 356 & -2.00 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 49.1 & 50.9 & 34.5 & 16.4 & 72.8 & 3.42 & 887 & -236.69 \\
+ & DQN (temel model) & 48.4 & 51.6 & 41.5 & 10.1 & 62.2 & 4.12 & 783 & -559.20 \\
+ & Greedy & 9.2 & 90.8 & 89.5 & 1.3 & 17.1 & 11.84 & 236 & -1925.31 \\
+ & Bağlantı-korumalı & 55.5 & 44.5 & 3.2 & 41.3 & 84.4 & 3.46 & 862 & -5.88 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 58.6 & 41.4 & 30.1 & 11.3 & 82.7 & 2.90 & 950 & -89.91 \\
+ & DQN (temel model) & 53.8 & 46.2 & 44.5 & 1.7 & 64.3 & 4.02 & 695 & -546.89 \\
+ & Greedy & 9.7 & 90.3 & 90.3 & 0.0 & 17.5 & 11.06 & 235 & -1824.34 \\
+ & Bağlantı-korumalı & 100.0 & 0.0 & 0.0 & 0.0 & 100.0 & 6.61 & 357 & -2.00 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 48.3 & 51.7 & 21.3 & 30.4 & 75.0 & 2.16 & 934 & -63.01 \\
+ & DQN (temel model) & 43.2 & 56.8 & 47.4 & 9.4 & 58.6 & 3.75 & 764 & -543.28 \\
+ & Greedy & 9.2 & 90.8 & 89.5 & 1.3 & 16.9 & 10.93 & 237 & -1812.31 \\
+ & Bağlantı-korumalı & 55.5 & 44.5 & 3.1 & 41.4 & 84.5 & 3.10 & 823 & -5.33 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 2 drone, 1 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u2g1off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 69 $\pm$ 37 & 2.06 & 566 & 121.55 & -2.00 & 0.0 & 0.0 & 0.0 \\
+ & DQN (temel model) & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 69 $\pm$ 37 & 2.06 & 566 & 121.55 & -2.00 & 0.0 & 0.0 & 0.0 \\
+ & Greedy & 1000 & 17.8 [15.6, 20.3] & 82.2 & 82.2 & 0.0 & 18.2 & 33 $\pm$ 14 & 0.75 & 159 & -239.63 & -283.83 & 0.0 & 0.0 & 20.7 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 63 $\pm$ 30 & 2.36 & 522 & 139.55 & -2.00 & 0.0 & 0.0 & 59.4 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 90.2 [88.2, 91.9] & 9.8 & 3.2 & 6.6 & 90.2 & 73 $\pm$ 73 & 1.99 & 573 & 111.65 & -8.00 & 160.8 & 0.0 & 1.2 \\
+ & DQN (temel model) & 1000 & 91.6 [89.7, 93.2] & 8.4 & 1.6 & 6.8 & 91.6 & 71 $\pm$ 45 & 1.91 & 560 & 110.99 & -3.73 & 279.2 & 0.0 & 0.6 \\
+ & Greedy & 1000 & 17.1 [14.9, 19.6] & 82.9 & 80.4 & 2.5 & 17.5 & 32 $\pm$ 15 & 0.73 & 157 & -234.87 & -277.77 & 101.8 & 0.0 & 20.8 \\
+ & Bağlantı-korumalı & 1000 & 92.1 [90.3, 93.6] & 7.9 & 0.0 & 7.9 & 92.1 & 65 $\pm$ 44 & 2.21 & 514 & 130.48 & -2.00 & 317.3 & 0.0 & 54.4 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 97.9 [96.8, 98.6] & 2.1 & 1.1 & 1.0 & 97.9 & 107 $\pm$ 119 & 1.72 & 568 & 100.41 & -2.89 & 0.0 & 17.6 & 0.5 \\
+ & DQN (temel model) & 1000 & 96.3 [94.9, 97.3] & 3.7 & 3.7 & 0.0 & 96.5 & 84 $\pm$ 54 & 1.80 & 561 & 101.24 & -6.63 & 0.0 & 17.6 & 1.4 \\
+ & Greedy & 1000 & 17.8 [15.6, 20.3] & 82.2 & 82.2 & 0.0 & 18.3 & 38 $\pm$ 19 & 0.70 & 159 & -218.46 & -259.74 & 0.0 & 15.6 & 20.5 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 75 $\pm$ 41 & 2.12 & 520 & 125.48 & -2.00 & 0.0 & 16.2 & 56.6 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 92.0 [90.2, 93.5] & 8.0 & 1.3 & 6.7 & 92.0 & 101 $\pm$ 97 & 1.81 & 587 & 105.74 & -2.90 & 212.8 & 17.3 & 1.5 \\
+ & DQN (temel model) & 1000 & 88.2 [86.1, 90.1] & 11.8 & 4.9 & 6.9 & 88.4 & 85 $\pm$ 59 & 1.68 & 557 & 92.62 & -7.76 & 284.7 & 17.3 & 1.6 \\
+ & Greedy & 1000 & 17.1 [14.9, 19.6] & 82.9 & 80.4 & 2.5 & 17.6 & 37 $\pm$ 19 & 0.68 & 157 & -213.96 & -254.03 & 102.1 & 15.5 & 20.7 \\
+ & Bağlantı-korumalı & 1000 & 92.2 [90.4, 93.7] & 7.8 & 0.0 & 7.8 & 92.2 & 77 $\pm$ 56 & 1.99 & 512 & 117.35 & -2.00 & 313.5 & 16.1 & 52.0 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 2 drone, 10 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u2g10off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 89.5 [87.4, 91.3] & 10.5 & 0.6 & 9.9 & 95.8 & 624 $\pm$ 293 & 1.64 & 491 & 21.80 & -2.59 & 0.0 & 0.0 & 1.7 \\
+ & DQN (temel model) & 1000 & 89.5 [87.4, 91.3] & 10.5 & 0.6 & 9.9 & 95.8 & 624 $\pm$ 293 & 1.64 & 491 & 21.80 & -2.59 & 0.0 & 0.0 & 1.7 \\
+ & Greedy & 1000 & 0.8 [0.4, 1.6] & 99.2 & 99.2 & 0.0 & 15.1 & 296 $\pm$ 42 & 2.97 & 231 & -843.71 & -873.57 & 0.0 & 0.0 & 24.2 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 373 $\pm$ 60 & 2.75 & 359 & 39.27 & -2.00 & 0.0 & 0.0 & 42.8 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 50.0 [46.9, 53.1] & 50.0 & 37.6 & 12.4 & 77.7 & 567 $\pm$ 255 & 1.75 & 694 & -21.73 & -44.14 & 296.9 & 0.0 & 4.6 \\
+ & DQN (temel model) & 1000 & 56.7 [53.6, 59.7] & 43.3 & 10.2 & 33.1 & 82.8 & 701 $\pm$ 419 & 1.15 & 714 & 8.10 & -8.24 & 900.0 & 0.0 & 3.3 \\
+ & Greedy & 1000 & 0.4 [0.2, 1.0] & 99.6 & 98.6 & 1.0 & 14.4 & 295 $\pm$ 32 & 2.89 & 235 & -838.33 & -867.29 & 78.1 & 0.0 & 24.3 \\
+ & Bağlantı-korumalı & 1000 & 57.2 [54.1, 60.2] & 42.8 & 0.1 & 42.7 & 79.6 & 384 $\pm$ 68 & 1.59 & 1876 & 21.42 & -2.21 & 1836.4 & 0.0 & 44.6 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 46.6 [43.5, 49.7] & 53.4 & 10.0 & 43.4 & 73.0 & 884 $\pm$ 482 & 0.81 & 2734 & 5.31 & -5.99 & 0.0 & 20.1 & 0.8 \\
+ & DQN (temel model) & 1000 & 71.0 [68.1, 73.7] & 29.0 & 18.5 & 10.5 & 87.2 & 702 $\pm$ 306 & 1.42 & 517 & 1.80 & -18.01 & 0.0 & 23.5 & 2.9 \\
+ & Greedy & 1000 & 0.8 [0.4, 1.6] & 99.2 & 99.2 & 0.0 & 14.5 & 320 $\pm$ 58 & 2.65 & 233 & -789.48 & -816.14 & 0.0 & 16.5 & 23.9 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 430 $\pm$ 81 & 2.41 & 362 & 34.20 & -2.00 & 0.0 & 19.9 & 44.0 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 45.2 [42.1, 48.3] & 54.8 & 23.9 & 30.9 & 79.2 & 1031 $\pm$ 799 & 0.93 & 864 & -16.03 & -28.31 & 387.0 & 21.0 & 4.3 \\
+ & DQN (temel model) & 1000 & 47.6 [44.5, 50.7] & 52.4 & 21.7 & 30.7 & 77.1 & 807 $\pm$ 517 & 1.05 & 712 & -6.62 & -20.66 & 825.4 & 22.0 & 4.1 \\
+ & Greedy & 1000 & 0.3 [0.1, 0.9] & 99.7 & 98.8 & 0.9 & 13.8 & 343 $\pm$ 58 & 2.58 & 237 & -783.64 & -809.44 & 71.0 & 16.5 & 24.0 \\
+ & Bağlantı-korumalı & 1000 & 56.7 [53.6, 59.7] & 43.3 & 0.1 & 43.2 & 79.1 & 440 $\pm$ 93 & 1.40 & 1818 & 18.55 & -2.19 & 1833.5 & 17.6 & 45.8 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 2 drone, 100 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u2g100off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 9.0 & -- & 5.85 & 167 & -1874.84 & -1933.33 & 0.0 & 0.0 & 24.1 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 9.0 & -- & 5.85 & 167 & -1874.84 & -1933.33 & 0.0 & 0.0 & 24.1 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 5.3 & -- & 13.53 & 70 & -4589.73 & -4725.02 & 0.0 & 0.0 & 21.2 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 1175 $\pm$ 92 & 8.56 & 113 & 87.88 & -2.00 & 0.0 & 0.0 & 27.1 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 70.8 & 29.2 & 31.4 & -- & 4.97 & 333 & -1083.09 & -1132.77 & 148.2 & 0.0 & 9.9 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 99.2 & 0.8 & 8.5 & -- & 5.61 & 176 & -1873.75 & -1929.80 & 67.8 & 0.0 & 23.6 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 99.6 & 0.4 & 5.3 & -- & 13.40 & 70 & -4571.32 & -4705.31 & 32.2 & 0.0 & 21.2 \\
+ & Bağlantı-korumalı & 1000 & 14.0 [12.0, 16.3] & 86.0 & 0.0 & 86.0 & 57.5 & 1200 $\pm$ 109 & 2.26 & 461 & 21.21 & -2.00 & 3662.1 & 0.0 & 42.0 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 8.0 [6.5, 9.8] & 92.0 & 27.9 & 64.1 & 77.5 & 2821 $\pm$ 410 & 2.80 & 260 & -99.06 & -127.16 & 0.0 & 21.9 & 2.4 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 7.6 & -- & 5.30 & 170 & -1810.60 & -1863.60 & 0.0 & 18.2 & 22.8 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 5.2 & -- & 12.50 & 70 & -4332.49 & -4457.53 & 0.0 & 15.5 & 20.9 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 1333 $\pm$ 118 & 7.56 & 114 & 77.39 & -2.00 & 0.0 & 20.7 & 28.3 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 10.2 & 89.8 & 50.4 & -- & 1.52 & 272 & -14.56 & -29.71 & 399.9 & 21.6 & 2.5 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 99.2 & 0.8 & 7.3 & -- & 5.13 & 178 & -1803.85 & -1855.19 & 58.2 & 18.1 & 22.4 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 99.7 & 0.3 & 5.1 & -- & 12.38 & 70 & -4311.63 & -4435.40 & 24.8 & 15.5 & 21.0 \\
+ & Bağlantı-korumalı & 1000 & 15.0 [12.9, 17.3] & 85.0 & 0.0 & 85.0 & 58.2 & 1354 $\pm$ 129 & 2.20 & 429 & 20.53 & -2.00 & 3553.4 & 15.6 & 42.8 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 3 drone, 1 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u3g1off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 99.9 [99.4, 100.0] & 0.1 & 0.1 & 0.0 & 99.9 & 71 $\pm$ 57 & 2.07 & 790 & 122.17 & -2.13 & 0.0 & 0.0 & 0.2 \\
+ & DQN (temel model) & 1000 & 99.9 [99.4, 100.0] & 0.1 & 0.1 & 0.0 & 99.9 & 71 $\pm$ 57 & 2.07 & 790 & 122.17 & -2.13 & 0.0 & 0.0 & 0.2 \\
+ & Greedy & 1000 & 21.4 [19.0, 24.0] & 78.6 & 78.6 & 0.0 & 21.6 & 36 $\pm$ 17 & 0.82 & 177 & -209.73 & -258.57 & 0.0 & 0.0 & 21.4 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 59 $\pm$ 30 & 2.62 & 571 & 155.13 & -2.00 & 0.0 & 0.0 & 53.7 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 90.1 [88.1, 91.8] & 9.9 & 3.2 & 6.7 & 90.4 & 73 $\pm$ 94 & 2.12 & 729 & 120.11 & -7.10 & 130.1 & 0.0 & 2.5 \\
+ & DQN (temel model) & 1000 & 90.9 [89.0, 92.5] & 9.1 & 2.1 & 7.0 & 91.1 & 71 $\pm$ 59 & 1.93 & 776 & 111.43 & -4.05 & 309.5 & 0.0 & 0.7 \\
+ & Greedy & 1000 & 20.7 [18.3, 23.3] & 79.3 & 76.8 & 2.5 & 20.9 & 36 $\pm$ 17 & 0.80 & 177 & -206.22 & -253.66 & 101.6 & 0.0 & 21.5 \\
+ & Bağlantı-korumalı & 1000 & 91.8 [89.9, 93.3] & 8.2 & 0.2 & 8.0 & 91.8 & 61 $\pm$ 42 & 2.45 & 557 & 144.97 & -2.12 & 321.8 & 0.0 & 49.4 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 93.4 [91.7, 94.8] & 6.6 & 6.3 & 0.3 & 93.6 & 116 $\pm$ 228 & 1.74 & 767 & 95.37 & -8.73 & 0.0 & 17.5 & 3.2 \\
+ & DQN (temel model) & 1000 & 94.5 [92.9, 95.8] & 5.5 & 5.5 & 0.0 & 94.8 & 82 $\pm$ 71 & 1.84 & 768 & 102.63 & -7.20 & 0.0 & 18.1 & 1.6 \\
+ & Greedy & 1000 & 21.4 [19.0, 24.0] & 78.6 & 78.6 & 0.0 & 21.6 & 41 $\pm$ 21 & 0.76 & 177 & -190.35 & -235.76 & 0.0 & 15.0 & 21.2 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 70 $\pm$ 41 & 2.36 & 566 & 139.59 & -2.00 & 0.0 & 14.9 & 52.0 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 91.5 [89.6, 93.1] & 8.5 & 2.0 & 6.5 & 91.5 & 113 $\pm$ 150 & 1.92 & 799 & 111.54 & -3.60 & 217.7 & 17.5 & 2.6 \\
+ & DQN (temel model) & 1000 & 86.4 [84.1, 88.4] & 13.6 & 6.9 & 6.7 & 86.7 & 82 $\pm$ 76 & 1.71 & 757 & 93.60 & -8.65 & 298.5 & 17.8 & 1.9 \\
+ & Greedy & 1000 & 20.7 [18.3, 23.3] & 79.3 & 76.8 & 2.5 & 20.9 & 41 $\pm$ 21 & 0.74 & 177 & -187.19 & -231.27 & 101.6 & 14.9 & 21.3 \\
+ & Bağlantı-korumalı & 1000 & 91.8 [89.9, 93.3] & 8.2 & 0.2 & 8.0 & 91.8 & 73 $\pm$ 55 & 2.21 & 553 & 130.39 & -2.09 & 322.0 & 14.6 & 48.0 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 3 drone, 10 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u3g10off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 83.2 [80.8, 85.4] & 16.8 & 10.4 & 6.4 & 91.7 & 523 $\pm$ 291 & 2.08 & 577 & 6.27 & -23.57 & 0.0 & 0.0 & 6.3 \\
+ & DQN (temel model) & 1000 & 83.2 [80.8, 85.4] & 16.8 & 10.4 & 6.4 & 91.7 & 523 $\pm$ 291 & 2.08 & 577 & 6.27 & -23.57 & 0.0 & 0.0 & 6.3 \\
+ & Greedy & 1000 & 0.5 [0.2, 1.2] & 99.5 & 99.5 & 0.0 & 11.0 & 213 $\pm$ 30 & 3.15 & 288 & -1012.42 & -1044.07 & 0.0 & 0.0 & 29.0 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 324 $\pm$ 62 & 3.21 & 445 & 46.09 & -2.00 & 0.0 & 0.0 & 64.7 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 58.4 [55.3, 61.4] & 41.6 & 29.2 & 12.4 & 84.7 & 513 $\pm$ 214 & 1.90 & 747 & -13.88 & -39.11 & 295.6 & 0.0 & 3.6 \\
+ & DQN (temel model) & 1000 & 53.6 [50.5, 56.7] & 46.4 & 23.3 & 23.1 & 81.3 & 580 $\pm$ 360 & 1.60 & 764 & -9.23 & -30.61 & 900.8 & 0.0 & 7.9 \\
+ & Greedy & 1000 & 0.3 [0.1, 0.9] & 99.7 & 99.5 & 0.2 & 10.7 & 219 $\pm$ 36 & 3.09 & 293 & -1007.70 & -1038.70 & 18.3 & 0.0 & 29.1 \\
+ & Bağlantı-korumalı & 1000 & 55.0 [51.9, 58.1] & 45.0 & 4.3 & 40.7 & 82.5 & 336 $\pm$ 77 & 1.88 & 2521 & 22.80 & -4.64 & 1899.4 & 0.0 & 66.7 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 65.5 [62.5, 68.4] & 34.5 & 33.2 & 1.3 & 87.6 & 662 $\pm$ 307 & 1.66 & 745 & -6.98 & -29.31 & 0.0 & 22.7 & 4.2 \\
+ & DQN (temel model) & 1000 & 64.7 [61.7, 67.6] & 35.3 & 28.8 & 6.5 & 83.7 & 615 $\pm$ 346 & 1.83 & 576 & -16.00 & -40.39 & 0.0 & 22.7 & 7.9 \\
+ & Greedy & 1000 & 0.3 [0.1, 0.9] & 99.7 & 99.7 & 0.0 & 10.7 & 237 $\pm$ 42 & 2.88 & 289 & -948.25 & -977.15 & 0.0 & 16.1 & 28.8 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 376 $\pm$ 81 & 2.79 & 449 & 39.85 & -2.00 & 0.0 & 18.9 & 65.4 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 56.8 [53.7, 59.8] & 43.2 & 28.5 & 14.7 & 81.6 & 743 $\pm$ 456 & 1.46 & 820 & -18.92 & -38.10 & 393.5 & 22.4 & 5.0 \\
+ & DQN (temel model) & 1000 & 40.8 [37.8, 43.9] & 59.2 & 38.4 & 20.8 & 74.4 & 660 $\pm$ 390 & 1.48 & 730 & -27.30 & -45.81 & 764.6 & 21.0 & 8.9 \\
+ & Greedy & 1000 & 0.2 [0.1, 0.7] & 99.8 & 99.6 & 0.2 & 10.3 & 226 $\pm$ 53 & 2.82 & 295 & -942.47 & -970.72 & 18.5 & 16.1 & 29.0 \\
+ & Bağlantı-korumalı & 1000 & 54.7 [51.6, 57.8] & 45.3 & 4.1 & 41.2 & 82.4 & 390 $\pm$ 101 & 1.65 & 2451 & 19.55 & -4.44 & 1876.1 & 16.5 & 67.6 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 3 drone, 100 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u3g100off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 9.4 & -- & 8.19 & 183 & -1930.74 & -2012.60 & 0.0 & 0.0 & 23.0 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 9.4 & -- & 8.19 & 183 & -1930.74 & -2012.60 & 0.0 & 0.0 & 23.0 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 5.9 & -- & 19.84 & 72 & -5239.46 & -5437.86 & 0.0 & 0.0 & 25.7 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 907 $\pm$ 100 & 11.16 & 130 & 115.20 & -2.00 & 0.0 & 0.0 & 42.3 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 69.4 & 30.6 & 39.6 & -- & 4.95 & 425 & -420.83 & -470.30 & 212.1 & 0.0 & 7.2 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 99.3 & 0.7 & 8.9 & -- & 7.90 & 188 & -1907.82 & -1986.84 & 54.5 & 0.0 & 22.9 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 5.9 & -- & 19.74 & 72 & -5219.86 & -5417.26 & 0.8 & 0.0 & 25.8 \\
+ & Bağlantı-korumalı & 1000 & 17.9 [15.6, 20.4] & 82.1 & 3.9 & 78.2 & 65.3 & 942 $\pm$ 118 & 3.48 & 583 & 26.95 & -8.85 & 4108.5 & 0.0 & 66.6 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 20.2 [17.8, 22.8] & 79.8 & 74.6 & 5.2 & 56.3 & 2025 $\pm$ 492 & 5.95 & 193 & -381.69 & -441.72 & 0.0 & 21.9 & 8.0 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 8.5 & -- & 7.51 & 179 & -1942.85 & -2017.97 & 0.0 & 18.1 & 22.7 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 5.9 & -- & 18.40 & 72 & -4926.86 & -5110.83 & 0.0 & 15.4 & 25.5 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 1043 $\pm$ 132 & 9.74 & 132 & 100.28 & -2.00 & 0.0 & 20.5 & 44.7 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 0.2 [0.1, 0.7] & 99.8 & 46.5 & 53.3 & 49.6 & 2972 $\pm$ 593 & 3.77 & 264 & -198.51 & -236.23 & 313.0 & 21.3 & 4.6 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 99.8 & 0.2 & 8.2 & -- & 7.30 & 184 & -1922.09 & -1995.09 & 23.0 & 18.3 & 22.6 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 5.8 & -- & 18.29 & 72 & -4910.16 & -5093.03 & 1.1 & 15.4 & 25.6 \\
+ & Bağlantı-korumalı & 1000 & 17.9 [15.6, 20.4] & 82.1 & 5.1 & 77.0 & 64.8 & 1072 $\pm$ 144 & 3.28 & 544 & 24.53 & -9.08 & 4026.3 & 16.0 & 65.7 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 5 drone, 1 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u5g1off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 99.9 [99.4, 100.0] & 0.1 & 0.1 & 0.0 & 99.9 & 69 $\pm$ 66 & 2.36 & 1105 & 139.30 & -2.15 & 0.0 & 0.0 & 1.4 \\
+ & DQN (temel model) & 1000 & 99.9 [99.4, 100.0] & 0.1 & 0.1 & 0.0 & 99.9 & 69 $\pm$ 66 & 2.36 & 1105 & 139.30 & -2.15 & 0.0 & 0.0 & 1.4 \\
+ & Greedy & 1000 & 30.6 [27.8, 33.5] & 69.4 & 69.4 & 0.0 & 30.7 & 40 $\pm$ 18 & 1.04 & 196 & -123.12 & -185.29 & 0.0 & 0.0 & 17.2 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 54 $\pm$ 30 & 3.08 & 520 & 182.92 & -2.00 & 0.0 & 0.0 & 46.4 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 89.8 [87.8, 91.5] & 10.2 & 4.0 & 6.2 & 90.0 & 88 $\pm$ 112 & 2.15 & 1137 & 120.40 & -8.30 & 138.8 & 0.0 & 2.7 \\
+ & DQN (temel model) & 1000 & 91.4 [89.5, 93.0] & 8.6 & 2.3 & 6.3 & 91.4 & 69 $\pm$ 69 & 2.21 & 1073 & 128.63 & -4.03 & 284.4 & 0.0 & 1.7 \\
+ & Greedy & 1000 & 29.2 [26.5, 32.1] & 70.8 & 67.2 & 3.6 & 29.3 & 39 $\pm$ 18 & 1.00 & 194 & -119.61 & -179.57 & 145.5 & 0.0 & 17.4 \\
+ & Bağlantı-korumalı & 1000 & 92.0 [90.2, 93.5] & 8.0 & 0.2 & 7.8 & 92.0 & 55 $\pm$ 38 & 2.91 & 503 & 172.42 & -2.18 & 313.0 & 0.0 & 42.6 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 94.6 [93.0, 95.8] & 5.4 & 5.4 & 0.0 & 95.0 & 95 $\pm$ 128 & 1.82 & 1091 & 102.67 & -6.09 & 0.0 & 17.1 & 3.7 \\
+ & DQN (temel model) & 1000 & 93.4 [91.7, 94.8] & 6.6 & 6.6 & 0.0 & 93.5 & 75 $\pm$ 69 & 2.09 & 1069 & 116.35 & -9.23 & 0.0 & 17.2 & 2.6 \\
+ & Greedy & 1000 & 30.6 [27.8, 33.5] & 69.4 & 69.4 & 0.0 & 30.7 & 45 $\pm$ 23 & 0.96 & 196 & -111.31 & -168.95 & 0.0 & 14.6 & 17.0 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 64 $\pm$ 40 & 2.81 & 517 & 166.54 & -2.00 & 0.0 & 14.4 & 44.9 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 89.4 [87.3, 91.2] & 10.6 & 4.5 & 6.1 & 89.8 & 111 $\pm$ 135 & 1.78 & 1217 & 98.59 & -8.11 & 188.5 & 17.6 & 2.7 \\
+ & DQN (temel model) & 1000 & 85.4 [83.1, 87.5] & 14.6 & 8.5 & 6.1 & 85.6 & 75 $\pm$ 71 & 1.96 & 1041 & 106.83 & -10.85 & 273.0 & 16.9 & 2.5 \\
+ & Greedy & 1000 & 29.2 [26.5, 32.1] & 70.8 & 67.2 & 3.6 & 29.3 & 45 $\pm$ 23 & 0.93 & 194 & -108.41 & -163.96 & 145.6 & 14.5 & 17.1 \\
+ & Bağlantı-korumalı & 1000 & 92.0 [90.2, 93.5] & 8.0 & 0.3 & 7.7 & 92.0 & 65 $\pm$ 50 & 2.66 & 502 & 156.92 & -2.40 & 309.1 & 14.2 & 41.3 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 5 drone, 10 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u5g10off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 86.1 [83.8, 88.1] & 13.9 & 12.0 & 1.9 & 93.0 & 452 $\pm$ 206 & 2.50 & 786 & 15.64 & -20.02 & 0.0 & 0.0 & 5.5 \\
+ & DQN (temel model) & 1000 & 86.1 [83.8, 88.1] & 13.9 & 12.0 & 1.9 & 93.0 & 452 $\pm$ 206 & 2.50 & 786 & 15.64 & -20.02 & 0.0 & 0.0 & 5.5 \\
+ & Greedy & 1000 & 0.1 [0.0, 0.6] & 99.9 & 99.9 & 0.0 & 10.5 & 170 $\pm$ 0 & 3.54 & 436 & -1004.13 & -1039.56 & 0.0 & 0.0 & 30.2 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 241 $\pm$ 54 & 4.36 & 480 & 63.44 & -2.00 & 0.0 & 0.0 & 70.4 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 62.1 [59.1, 65.1] & 37.9 & 25.5 & 12.4 & 86.9 & 479 $\pm$ 163 & 2.08 & 1026 & -5.47 & -33.42 & 330.1 & 0.0 & 3.6 \\
+ & DQN (temel model) & 1000 & 53.5 [50.4, 56.6] & 46.5 & 28.0 & 18.5 & 83.1 & 476 $\pm$ 243 & 2.00 & 1030 & -3.06 & -29.50 & 931.4 & 0.0 & 6.1 \\
+ & Greedy & 1000 & 0.1 [0.0, 0.6] & 99.9 & 99.7 & 0.2 & 10.4 & 170 $\pm$ 0 & 3.50 & 442 & -999.11 & -1034.18 & 14.5 & 0.0 & 30.3 \\
+ & Bağlantı-korumalı & 1000 & 58.7 [55.6, 61.7] & 41.3 & 5.9 & 35.4 & 90.7 & 257 $\pm$ 71 & 2.75 & 1690 & 33.84 & -5.95 & 1835.1 & 0.0 & 57.7 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 64.9 [61.9, 67.8] & 35.1 & 34.9 & 0.2 & 86.5 & 578 $\pm$ 261 & 1.95 & 944 & -5.28 & -31.04 & 0.0 & 21.6 & 5.1 \\
+ & DQN (temel model) & 1000 & 66.5 [63.5, 69.4] & 33.5 & 31.2 & 2.3 & 86.6 & 507 $\pm$ 231 & 2.21 & 782 & 0.31 & -29.21 & 0.0 & 22.1 & 6.4 \\
+ & Greedy & 1000 & 0.1 [0.0, 0.6] & 99.9 & 99.9 & 0.0 & 10.5 & 170 $\pm$ 0 & 3.26 & 435 & -936.63 & -969.30 & 0.0 & 15.6 & 29.9 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 278 $\pm$ 70 & 3.83 & 484 & 55.50 & -2.00 & 0.0 & 18.2 & 70.1 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 55.6 [52.5, 58.7] & 44.4 & 33.0 & 11.4 & 82.0 & 596 $\pm$ 291 & 1.74 & 1086 & -23.54 & -46.27 & 391.5 & 21.9 & 5.3 \\
+ & DQN (temel model) & 1000 & 43.0 [40.0, 46.1] & 57.0 & 41.1 & 15.9 & 78.0 & 545 $\pm$ 260 & 1.82 & 1009 & -13.47 & -36.17 & 826.9 & 21.0 & 6.9 \\
+ & Greedy & 1000 & 0.1 [0.0, 0.6] & 99.9 & 99.7 & 0.2 & 10.2 & 170 $\pm$ 0 & 3.21 & 442 & -932.33 & -964.43 & 14.6 & 15.5 & 29.9 \\
+ & Bağlantı-korumalı & 1000 & 60.0 [56.9, 63.0] & 40.0 & 5.1 & 34.9 & 91.3 & 297 $\pm$ 91 & 2.44 & 1484 & 30.25 & -5.10 & 1810.5 & 16.8 & 57.7 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 5 drone, 100 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u5g100off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 0.1 [0.0, 0.6] & 99.9 & 99.9 & 0.0 & 14.2 & 1902 $\pm$ 0 & 7.75 & 264 & -1246.03 & -1323.55 & 0.0 & 0.0 & 17.8 \\
+ & DQN (temel model) & 1000 & 0.1 [0.0, 0.6] & 99.9 & 99.9 & 0.0 & 14.2 & 1902 $\pm$ 0 & 7.75 & 264 & -1246.03 & -1323.55 & 0.0 & 0.0 & 17.8 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 9.0 & -- & 32.34 & 75 & -4667.54 & -4990.91 & 0.0 & 0.0 & 26.2 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 697 $\pm$ 96 & 14.62 & 160 & 151.51 & -2.00 & 0.0 & 0.0 & 62.2 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 0.1 [0.0, 0.6] & 99.9 & 71.2 & 28.7 & 50.2 & 2847 $\pm$ 0 & 7.22 & 478 & -542.27 & -614.46 & 385.2 & 0.0 & 7.0 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 99.9 & 0.1 & 13.6 & -- & 7.51 & 272 & -1233.67 & -1308.81 & 45.6 & 0.0 & 17.6 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 9.0 & -- & 32.18 & 75 & -4646.87 & -4968.67 & 1.2 & 0.0 & 26.2 \\
+ & Bağlantı-korumalı & 1000 & 17.9 [15.6, 20.4] & 82.1 & 10.6 & 71.5 & 79.9 & 769 $\pm$ 149 & 5.35 & 583 & 38.32 & -16.33 & 4846.2 & 0.0 & 72.4 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 39.4 [36.4, 42.5] & 60.6 & 44.8 & 15.8 & 78.0 & 2324 $\pm$ 614 & 4.80 & 336 & -117.84 & -166.73 & 0.0 & 22.4 & 3.4 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 99.9 & 0.1 & 13.3 & -- & 7.09 & 258 & -1146.28 & -1217.15 & 0.0 & 18.2 & 18.0 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 8.9 & -- & 29.99 & 75 & -4390.29 & -4690.15 & 0.0 & 15.4 & 25.7 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 789 $\pm$ 121 & 12.97 & 161 & 134.19 & -2.00 & 0.0 & 19.8 & 63.5 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 0.2 [0.1, 0.7] & 99.8 & 40.8 & 59.0 & 55.9 & 3253 $\pm$ 684 & 4.11 & 380 & -169.58 & -210.72 & 458.9 & 21.1 & 3.4 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 99.4 & 0.6 & 13.1 & -- & 6.85 & 265 & -1119.99 & -1188.44 & 58.9 & 18.1 & 17.7 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 8.9 & -- & 29.79 & 75 & -4375.08 & -4673.01 & 1.4 & 15.3 & 25.7 \\
+ & Bağlantı-korumalı & 1000 & 17.1 [14.9, 19.6] & 82.9 & 10.0 & 72.9 & 80.3 & 869 $\pm$ 170 & 4.76 & 547 & 33.70 & -14.93 & 4865.5 & 16.1 & 73.4 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 10 drone, 1 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u10g1off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 99.8 [99.3, 99.9] & 0.2 & 0.2 & 0.0 & 99.8 & 61 $\pm$ 55 & 2.64 & 2013 & 156.47 & -2.19 & 0.0 & 0.0 & 1.3 \\
+ & DQN (temel model) & 1000 & 99.8 [99.3, 99.9] & 0.2 & 0.2 & 0.0 & 99.8 & 61 $\pm$ 55 & 2.64 & 2013 & 156.47 & -2.19 & 0.0 & 0.0 & 1.3 \\
+ & Greedy & 1000 & 44.6 [41.5, 47.7] & 55.4 & 55.4 & 0.0 & 45.3 & 46 $\pm$ 20 & 1.32 & 227 & -30.06 & -108.41 & 0.0 & 0.0 & 10.4 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 46 $\pm$ 29 & 3.82 & 395 & 226.95 & -2.00 & 0.0 & 0.0 & 36.3 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 87.8 [85.6, 89.7] & 12.2 & 7.1 & 5.1 & 87.9 & 120 $\pm$ 117 & 2.04 & 2048 & 108.92 & -13.16 & 129.2 & 0.0 & 4.2 \\
+ & DQN (temel model) & 1000 & 91.1 [89.2, 92.7] & 8.9 & 2.6 & 6.3 & 91.1 & 59 $\pm$ 46 & 2.49 & 1924 & 144.79 & -4.61 & 373.1 & 0.0 & 1.6 \\
+ & Greedy & 1000 & 42.4 [39.4, 45.5] & 57.6 & 52.4 & 5.2 & 43.1 & 46 $\pm$ 22 & 1.26 & 226 & -26.87 & -101.96 & 209.2 & 0.0 & 10.8 \\
+ & Bağlantı-korumalı & 1000 & 92.2 [90.4, 93.7] & 7.8 & 0.1 & 7.7 & 92.2 & 47 $\pm$ 35 & 3.64 & 379 & 216.49 & -2.07 & 308.6 & 0.0 & 33.3 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 94.0 [92.4, 95.3] & 6.0 & 6.0 & 0.0 & 94.3 & 92 $\pm$ 104 & 1.84 & 1882 & 101.38 & -9.11 & 0.0 & 16.5 & 4.4 \\
+ & DQN (temel model) & 1000 & 93.6 [91.9, 95.0] & 6.4 & 6.4 & 0.0 & 93.7 & 65 $\pm$ 57 & 2.36 & 1923 & 131.39 & -10.16 & 0.0 & 16.7 & 2.5 \\
+ & Greedy & 1000 & 44.6 [41.5, 47.7] & 55.4 & 55.4 & 0.0 & 45.2 & 52 $\pm$ 25 & 1.22 & 227 & -25.47 & -98.11 & 0.0 & 13.7 & 10.2 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 54 $\pm$ 37 & 3.49 & 395 & 207.41 & -2.00 & 0.0 & 13.5 & 35.2 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 90.2 [88.2, 91.9] & 9.8 & 3.8 & 6.0 & 90.3 & 106 $\pm$ 105 & 1.71 & 2376 & 96.27 & -6.26 & 179.8 & 17.5 & 2.5 \\
+ & DQN (temel model) & 1000 & 85.7 [83.4, 87.7] & 14.3 & 8.4 & 5.9 & 85.8 & 63 $\pm$ 48 & 2.22 & 1850 & 121.62 & -11.80 & 343.6 & 16.6 & 2.5 \\
+ & Greedy & 1000 & 42.4 [39.4, 45.5] & 57.6 & 52.4 & 5.2 & 43.0 & 52 $\pm$ 26 & 1.17 & 226 & -22.69 & -92.26 & 209.2 & 13.7 & 10.6 \\
+ & Bağlantı-korumalı & 1000 & 92.2 [90.4, 93.7] & 7.8 & 0.1 & 7.7 & 92.2 & 55 $\pm$ 46 & 3.34 & 379 & 198.07 & -2.03 & 308.6 & 13.5 & 32.4 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 10 drone, 10 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u10g10off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 82.8 [80.3, 85.0] & 17.2 & 16.0 & 1.2 & 92.5 & 393 $\pm$ 170 & 2.95 & 1247 & 16.70 & -24.65 & 0.0 & 0.0 & 5.6 \\
+ & DQN (temel model) & 1000 & 82.8 [80.3, 85.0] & 17.2 & 16.0 & 1.2 & 92.5 & 393 $\pm$ 170 & 2.95 & 1247 & 16.70 & -24.65 & 0.0 & 0.0 & 5.6 \\
+ & Greedy & 1000 & 0.4 [0.2, 1.0] & 99.6 & 99.6 & 0.0 & 19.4 & 102 $\pm$ 19 & 5.19 & 807 & -641.07 & -693.16 & 0.0 & 0.0 & 26.4 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 162 $\pm$ 40 & 6.58 & 423 & 96.68 & -2.00 & 0.0 & 0.0 & 53.9 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 60.2 [57.1, 63.2] & 39.8 & 29.9 & 9.9 & 85.7 & 488 $\pm$ 209 & 2.22 & 1623 & -9.99 & -39.21 & 330.4 & 0.0 & 4.9 \\
+ & DQN (temel model) & 1000 & 51.7 [48.6, 54.8] & 48.3 & 29.9 & 18.4 & 83.2 & 417 $\pm$ 262 & 2.31 & 1602 & -0.49 & -30.95 & 1149.0 & 0.0 & 5.9 \\
+ & Greedy & 1000 & 0.1 [0.0, 0.6] & 99.9 & 99.6 & 0.3 & 18.9 & 125 $\pm$ 0 & 4.99 & 813 & -639.27 & -689.21 & 23.5 & 0.0 & 26.7 \\
+ & Bağlantı-korumalı & 1000 & 58.6 [55.5, 61.6] & 41.4 & 3.4 & 38.0 & 93.9 & 171 $\pm$ 59 & 4.03 & 457 & 54.25 & -4.81 & 2046.1 & 0.0 & 36.5 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 49.9 [46.8, 53.0] & 50.1 & 49.9 & 0.2 & 82.1 & 516 $\pm$ 288 & 2.38 & 1453 & -20.67 & -50.12 & 0.0 & 21.5 & 6.6 \\
+ & DQN (temel model) & 1000 & 65.0 [62.0, 67.9] & 35.0 & 33.6 & 1.4 & 86.5 & 432 $\pm$ 156 & 2.67 & 1232 & -5.86 & -41.04 & 0.0 & 21.5 & 6.5 \\
+ & Greedy & 1000 & 0.3 [0.1, 0.9] & 99.7 & 99.7 & 0.0 & 19.2 & 143 $\pm$ 21 & 4.82 & 809 & -602.62 & -650.91 & 0.0 & 16.4 & 27.0 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 185 $\pm$ 50 & 5.82 & 424 & 85.32 & -2.00 & 0.0 & 17.0 & 53.3 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 58.6 [55.5, 61.6] & 41.4 & 28.9 & 12.5 & 85.1 & 584 $\pm$ 372 & 1.98 & 1809 & -8.63 & -34.56 & 527.4 & 20.9 & 4.2 \\
+ & DQN (temel model) & 1000 & 41.2 [38.2, 44.3] & 58.8 & 40.6 & 18.2 & 79.2 & 470 $\pm$ 254 & 2.11 & 1576 & -15.78 & -42.10 & 1131.2 & 20.5 & 6.7 \\
+ & Greedy & 1000 & 0.1 [0.0, 0.6] & 99.9 & 99.8 & 0.1 & 18.7 & 165 $\pm$ 0 & 4.66 & 814 & -598.22 & -644.85 & 16.4 & 16.3 & 27.2 \\
+ & Bağlantı-korumalı & 1000 & 61.0 [57.9, 64.0] & 39.0 & 2.5 & 36.5 & 94.5 & 194 $\pm$ 59 & 3.64 & 454 & 49.73 & -3.77 & 1949.4 & 15.7 & 37.2 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Performans: 10 drone, 100 hedef (yer istasyonu: yok, N=1000 ortak dünya).}
+\label{tab:u10g100off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & N & \%100 Tamamlama \% [95\% GA] & Tamamlanamadı \% & Kopma \% & Zaman aşımı \% & Kapsama \% & Tamamlama süresi (adım) & Hedef/100 adım & Yol/hedef (px) & Ödül/adım ($\times$10$^3$) & Ceza/adım ($\times$10$^3$) & Duvar teması & Rüzgâr maruz. \% & Riskli adım \% \\
+\midrule
+Serbest & DQN (ortama özel) & 1000 & 0.5 [0.2, 1.2] & 99.5 & 99.4 & 0.1 & 20.9 & 1340 $\pm$ 528 & 13.30 & 300 & -1241.15 & -1374.22 & 0.0 & 0.0 & 19.4 \\
+ & DQN (temel model) & 1000 & 0.5 [0.2, 1.2] & 99.5 & 99.4 & 0.1 & 20.9 & 1340 $\pm$ 528 & 13.30 & 300 & -1241.15 & -1374.22 & 0.0 & 0.0 & 19.4 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 19.6 & -- & 59.19 & 83 & -3015.90 & -3607.79 & 0.0 & 0.0 & 24.0 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 398 $\pm$ 75 & 26.02 & 160 & 271.22 & -2.00 & 0.0 & 0.0 & 69.5 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1000 & 0.1 [0.0, 0.6] & 99.9 & 62.7 & 37.2 & 58.7 & 3773 $\pm$ 0 & 7.62 & 832 & -354.19 & -430.35 & 709.7 & 0.0 & 5.1 \\
+ & DQN (temel model) & 1000 & 0.1 [0.0, 0.6] & 99.9 & 99.3 & 0.6 & 19.5 & 1349 $\pm$ 0 & 12.79 & 316 & -1241.35 & -1369.23 & 99.3 & 0.0 & 19.4 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 19.6 & -- & 58.52 & 83 & -2984.97 & -3570.14 & 5.5 & 0.0 & 24.3 \\
+ & Bağlantı-korumalı & 1000 & 18.7 [16.4, 21.2] & 81.3 & 9.7 & 71.6 & 95.3 & 444 $\pm$ 103 & 9.01 & 218 & 74.95 & -17.41 & 6550.8 & 0.0 & 34.8 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1000 & 29.2 [26.5, 32.1] & 70.8 & 67.0 & 3.8 & 70.2 & 1850 $\pm$ 561 & 7.34 & 432 & -125.70 & -200.00 & 0.0 & 23.7 & 4.2 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 19.8 & -- & 12.09 & 302 & -1181.25 & -1302.11 & 0.0 & 18.2 & 18.6 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 19.0 & -- & 54.52 & 83 & -2912.32 & -3457.51 & 0.0 & 16.0 & 23.5 \\
+ & Bağlantı-korumalı & 1000 & 100.0 [99.6, 100.0] & 0.0 & 0.0 & 0.0 & 100.0 & 445 $\pm$ 86 & 23.38 & 158 & 243.50 & -2.00 & 0.0 & 19.4 & 70.5 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 32.6 & 67.4 & 52.5 & -- & 3.17 & 735 & -79.75 & -111.40 & 726.1 & 20.7 & 1.9 \\
+ & DQN (temel model) & 1000 & 0.0 [0.0, 0.4] & 100.0 & 99.7 & 0.3 & 19.1 & -- & 11.70 & 308 & -1179.79 & -1296.78 & 82.6 & 18.2 & 18.8 \\
+ & Greedy & 1000 & 0.0 [0.0, 0.4] & 100.0 & 100.0 & 0.0 & 19.1 & -- & 53.87 & 84 & -2876.66 & -3415.36 & 5.7 & 16.0 & 23.8 \\
+ & Bağlantı-korumalı & 1000 & 15.6 [13.5, 18.0] & 84.4 & 9.9 & 74.5 & 95.5 & 473 $\pm$ 107 & 7.69 & 196 & 64.67 & -13.91 & 6593.5 & 15.6 & 32.4 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{\%100 tamamlama oranı (\%) — tüm drone$\times$hedef konfigürasyonları (yer istasyonu: yok, N=1000).}
+\label{tab:matrix_success_off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & 2D$\times$1H & 2D$\times$10H & 2D$\times$100H & 3D$\times$1H & 3D$\times$10H & 3D$\times$100H & 5D$\times$1H & 5D$\times$10H & 5D$\times$100H & 10D$\times$1H & 10D$\times$10H & 10D$\times$100H \\
+\midrule
+Serbest & DQN (ortama özel) & 100.0 & 89.5 & 0.0 & 99.9 & 83.2 & 0.0 & 99.9 & 86.1 & 0.1 & 99.8 & 82.8 & 0.5 \\
+ & DQN (temel model) & 100.0 & 89.5 & 0.0 & 99.9 & 83.2 & 0.0 & 99.9 & 86.1 & 0.1 & 99.8 & 82.8 & 0.5 \\
+ & Greedy & 17.8 & 0.8 & 0.0 & 21.4 & 0.5 & 0.0 & 30.6 & 0.1 & 0.0 & 44.6 & 0.4 & 0.0 \\
+ & Bağlantı-korumalı & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 90.2 & 50.0 & 0.0 & 90.1 & 58.4 & 0.0 & 89.8 & 62.1 & 0.1 & 87.8 & 60.2 & 0.1 \\
+ & DQN (temel model) & 91.6 & 56.7 & 0.0 & 90.9 & 53.6 & 0.0 & 91.4 & 53.5 & 0.0 & 91.1 & 51.7 & 0.1 \\
+ & Greedy & 17.1 & 0.4 & 0.0 & 20.7 & 0.3 & 0.0 & 29.2 & 0.1 & 0.0 & 42.4 & 0.1 & 0.0 \\
+ & Bağlantı-korumalı & 92.1 & 57.2 & 14.0 & 91.8 & 55.0 & 17.9 & 92.0 & 58.7 & 17.9 & 92.2 & 58.6 & 18.7 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 97.9 & 46.6 & 8.0 & 93.4 & 65.5 & 20.2 & 94.6 & 64.9 & 39.4 & 94.0 & 49.9 & 29.2 \\
+ & DQN (temel model) & 96.3 & 71.0 & 0.0 & 94.5 & 64.7 & 0.0 & 93.4 & 66.5 & 0.0 & 93.6 & 65.0 & 0.0 \\
+ & Greedy & 17.8 & 0.8 & 0.0 & 21.4 & 0.3 & 0.0 & 30.6 & 0.1 & 0.0 & 44.6 & 0.3 & 0.0 \\
+ & Bağlantı-korumalı & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 92.0 & 45.2 & 0.0 & 91.5 & 56.8 & 0.2 & 89.4 & 55.6 & 0.2 & 90.2 & 58.6 & 0.0 \\
+ & DQN (temel model) & 88.2 & 47.6 & 0.0 & 86.4 & 40.8 & 0.0 & 85.4 & 43.0 & 0.0 & 85.7 & 41.2 & 0.0 \\
+ & Greedy & 17.1 & 0.3 & 0.0 & 20.7 & 0.2 & 0.0 & 29.2 & 0.1 & 0.0 & 42.4 & 0.1 & 0.0 \\
+ & Bağlantı-korumalı & 92.2 & 56.7 & 15.0 & 91.8 & 54.7 & 17.9 & 92.0 & 60.0 & 17.1 & 92.2 & 61.0 & 15.6 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Tamamlanamama oranı (\%) — tüm drone$\times$hedef konfigürasyonları (yer istasyonu: yok, N=1000).}
+\label{tab:matrix_fail_off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & 2D$\times$1H & 2D$\times$10H & 2D$\times$100H & 3D$\times$1H & 3D$\times$10H & 3D$\times$100H & 5D$\times$1H & 5D$\times$10H & 5D$\times$100H & 10D$\times$1H & 10D$\times$10H & 10D$\times$100H \\
+\midrule
+Serbest & DQN (ortama özel) & 0.0 & 10.5 & 100.0 & 0.1 & 16.8 & 100.0 & 0.1 & 13.9 & 99.9 & 0.2 & 17.2 & 99.5 \\
+ & DQN (temel model) & 0.0 & 10.5 & 100.0 & 0.1 & 16.8 & 100.0 & 0.1 & 13.9 & 99.9 & 0.2 & 17.2 & 99.5 \\
+ & Greedy & 82.2 & 99.2 & 100.0 & 78.6 & 99.5 & 100.0 & 69.4 & 99.9 & 100.0 & 55.4 & 99.6 & 100.0 \\
+ & Bağlantı-korumalı & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 9.8 & 50.0 & 100.0 & 9.9 & 41.6 & 100.0 & 10.2 & 37.9 & 99.9 & 12.2 & 39.8 & 99.9 \\
+ & DQN (temel model) & 8.4 & 43.3 & 100.0 & 9.1 & 46.4 & 100.0 & 8.6 & 46.5 & 100.0 & 8.9 & 48.3 & 99.9 \\
+ & Greedy & 82.9 & 99.6 & 100.0 & 79.3 & 99.7 & 100.0 & 70.8 & 99.9 & 100.0 & 57.6 & 99.9 & 100.0 \\
+ & Bağlantı-korumalı & 7.9 & 42.8 & 86.0 & 8.2 & 45.0 & 82.1 & 8.0 & 41.3 & 82.1 & 7.8 & 41.4 & 81.3 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 2.1 & 53.4 & 92.0 & 6.6 & 34.5 & 79.8 & 5.4 & 35.1 & 60.6 & 6.0 & 50.1 & 70.8 \\
+ & DQN (temel model) & 3.7 & 29.0 & 100.0 & 5.5 & 35.3 & 100.0 & 6.6 & 33.5 & 100.0 & 6.4 & 35.0 & 100.0 \\
+ & Greedy & 82.2 & 99.2 & 100.0 & 78.6 & 99.7 & 100.0 & 69.4 & 99.9 & 100.0 & 55.4 & 99.7 & 100.0 \\
+ & Bağlantı-korumalı & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 8.0 & 54.8 & 100.0 & 8.5 & 43.2 & 99.8 & 10.6 & 44.4 & 99.8 & 9.8 & 41.4 & 100.0 \\
+ & DQN (temel model) & 11.8 & 52.4 & 100.0 & 13.6 & 59.2 & 100.0 & 14.6 & 57.0 & 100.0 & 14.3 & 58.8 & 100.0 \\
+ & Greedy & 82.9 & 99.7 & 100.0 & 79.3 & 99.8 & 100.0 & 70.8 & 99.9 & 100.0 & 57.6 & 99.9 & 100.0 \\
+ & Bağlantı-korumalı & 7.8 & 43.3 & 85.0 & 8.2 & 45.3 & 82.1 & 8.0 & 40.0 & 82.9 & 7.8 & 39.0 & 84.4 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Kapsama (\%) — tüm drone$\times$hedef konfigürasyonları (yer istasyonu: yok, N=1000).}
+\label{tab:matrix_coverage_off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & 2D$\times$1H & 2D$\times$10H & 2D$\times$100H & 3D$\times$1H & 3D$\times$10H & 3D$\times$100H & 5D$\times$1H & 5D$\times$10H & 5D$\times$100H & 10D$\times$1H & 10D$\times$10H & 10D$\times$100H \\
+\midrule
+Serbest & DQN (ortama özel) & 100.0 & 95.8 & 9.0 & 99.9 & 91.7 & 9.4 & 99.9 & 93.0 & 14.2 & 99.8 & 92.5 & 20.9 \\
+ & DQN (temel model) & 100.0 & 95.8 & 9.0 & 99.9 & 91.7 & 9.4 & 99.9 & 93.0 & 14.2 & 99.8 & 92.5 & 20.9 \\
+ & Greedy & 18.2 & 15.1 & 5.3 & 21.6 & 11.0 & 5.9 & 30.7 & 10.5 & 9.0 & 45.3 & 19.4 & 19.6 \\
+ & Bağlantı-korumalı & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 90.2 & 77.7 & 31.4 & 90.4 & 84.7 & 39.6 & 90.0 & 86.9 & 50.2 & 87.9 & 85.7 & 58.7 \\
+ & DQN (temel model) & 91.6 & 82.8 & 8.5 & 91.1 & 81.3 & 8.9 & 91.4 & 83.1 & 13.6 & 91.1 & 83.2 & 19.5 \\
+ & Greedy & 17.5 & 14.4 & 5.3 & 20.9 & 10.7 & 5.9 & 29.3 & 10.4 & 9.0 & 43.1 & 18.9 & 19.6 \\
+ & Bağlantı-korumalı & 92.1 & 79.6 & 57.5 & 91.8 & 82.5 & 65.3 & 92.0 & 90.7 & 79.9 & 92.2 & 93.9 & 95.3 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 97.9 & 73.0 & 77.5 & 93.6 & 87.6 & 56.3 & 95.0 & 86.5 & 78.0 & 94.3 & 82.1 & 70.2 \\
+ & DQN (temel model) & 96.5 & 87.2 & 7.6 & 94.8 & 83.7 & 8.5 & 93.5 & 86.6 & 13.3 & 93.7 & 86.5 & 19.8 \\
+ & Greedy & 18.3 & 14.5 & 5.2 & 21.6 & 10.7 & 5.9 & 30.7 & 10.5 & 8.9 & 45.2 & 19.2 & 19.0 \\
+ & Bağlantı-korumalı & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 92.0 & 79.2 & 50.4 & 91.5 & 81.6 & 49.6 & 89.8 & 82.0 & 55.9 & 90.3 & 85.1 & 52.5 \\
+ & DQN (temel model) & 88.4 & 77.1 & 7.3 & 86.7 & 74.4 & 8.2 & 85.6 & 78.0 & 13.1 & 85.8 & 79.2 & 19.1 \\
+ & Greedy & 17.6 & 13.8 & 5.1 & 20.9 & 10.3 & 5.8 & 29.3 & 10.2 & 8.9 & 43.0 & 18.7 & 19.1 \\
+ & Bağlantı-korumalı & 92.2 & 79.1 & 58.2 & 91.8 & 82.4 & 64.8 & 92.0 & 91.3 & 80.3 & 92.2 & 94.5 & 95.5 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Zaman verimliliği (hedef/100 adım) — tüm drone$\times$hedef konfigürasyonları (yer istasyonu: yok, N=1000).}
+\label{tab:matrix_throughput_off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & 2D$\times$1H & 2D$\times$10H & 2D$\times$100H & 3D$\times$1H & 3D$\times$10H & 3D$\times$100H & 5D$\times$1H & 5D$\times$10H & 5D$\times$100H & 10D$\times$1H & 10D$\times$10H & 10D$\times$100H \\
+\midrule
+Serbest & DQN (ortama özel) & 2.06 & 1.64 & 5.85 & 2.07 & 2.08 & 8.19 & 2.36 & 2.50 & 7.75 & 2.64 & 2.95 & 13.30 \\
+ & DQN (temel model) & 2.06 & 1.64 & 5.85 & 2.07 & 2.08 & 8.19 & 2.36 & 2.50 & 7.75 & 2.64 & 2.95 & 13.30 \\
+ & Greedy & 0.75 & 2.97 & 13.53 & 0.82 & 3.15 & 19.84 & 1.04 & 3.54 & 32.34 & 1.32 & 5.19 & 59.19 \\
+ & Bağlantı-korumalı & 2.36 & 2.75 & 8.56 & 2.62 & 3.21 & 11.16 & 3.08 & 4.36 & 14.62 & 3.82 & 6.58 & 26.02 \\
+\midrule
+Duvarlı & DQN (ortama özel) & 1.99 & 1.75 & 4.97 & 2.12 & 1.90 & 4.95 & 2.15 & 2.08 & 7.22 & 2.04 & 2.22 & 7.62 \\
+ & DQN (temel model) & 1.91 & 1.15 & 5.61 & 1.93 & 1.60 & 7.90 & 2.21 & 2.00 & 7.51 & 2.49 & 2.31 & 12.79 \\
+ & Greedy & 0.73 & 2.89 & 13.40 & 0.80 & 3.09 & 19.74 & 1.00 & 3.50 & 32.18 & 1.26 & 4.99 & 58.52 \\
+ & Bağlantı-korumalı & 2.21 & 1.59 & 2.26 & 2.45 & 1.88 & 3.48 & 2.91 & 2.75 & 5.35 & 3.64 & 4.03 & 9.01 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & 1.72 & 0.81 & 2.80 & 1.74 & 1.66 & 5.95 & 1.82 & 1.95 & 4.80 & 1.84 & 2.38 & 7.34 \\
+ & DQN (temel model) & 1.80 & 1.42 & 5.30 & 1.84 & 1.83 & 7.51 & 2.09 & 2.21 & 7.09 & 2.36 & 2.67 & 12.09 \\
+ & Greedy & 0.70 & 2.65 & 12.50 & 0.76 & 2.88 & 18.40 & 0.96 & 3.26 & 29.99 & 1.22 & 4.82 & 54.52 \\
+ & Bağlantı-korumalı & 2.12 & 2.41 & 7.56 & 2.36 & 2.79 & 9.74 & 2.81 & 3.83 & 12.97 & 3.49 & 5.82 & 23.38 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & 1.81 & 0.93 & 1.52 & 1.92 & 1.46 & 3.77 & 1.78 & 1.74 & 4.11 & 1.71 & 1.98 & 3.17 \\
+ & DQN (temel model) & 1.68 & 1.05 & 5.13 & 1.71 & 1.48 & 7.30 & 1.96 & 1.82 & 6.85 & 2.22 & 2.11 & 11.70 \\
+ & Greedy & 0.68 & 2.58 & 12.38 & 0.74 & 2.82 & 18.29 & 0.93 & 3.21 & 29.79 & 1.17 & 4.66 & 53.87 \\
+ & Bağlantı-korumalı & 1.99 & 1.40 & 2.20 & 2.21 & 1.65 & 3.28 & 2.66 & 2.44 & 4.76 & 3.34 & 3.64 & 7.69 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Adım başına ceza ($\times$10$^3$) — tüm drone$\times$hedef konfigürasyonları (yer istasyonu: yok, N=1000).}
+\label{tab:matrix_penalty_per_step_off}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrrrr}
+\toprule
+Ortam & Algoritma & 2D$\times$1H & 2D$\times$10H & 2D$\times$100H & 3D$\times$1H & 3D$\times$10H & 3D$\times$100H & 5D$\times$1H & 5D$\times$10H & 5D$\times$100H & 10D$\times$1H & 10D$\times$10H & 10D$\times$100H \\
+\midrule
+Serbest & DQN (ortama özel) & -2.00 & -2.59 & -1933.33 & -2.13 & -23.57 & -2012.60 & -2.15 & -20.02 & -1323.55 & -2.19 & -24.65 & -1374.22 \\
+ & DQN (temel model) & -2.00 & -2.59 & -1933.33 & -2.13 & -23.57 & -2012.60 & -2.15 & -20.02 & -1323.55 & -2.19 & -24.65 & -1374.22 \\
+ & Greedy & -283.83 & -873.57 & -4725.02 & -258.57 & -1044.07 & -5437.86 & -185.29 & -1039.56 & -4990.91 & -108.41 & -693.16 & -3607.79 \\
+ & Bağlantı-korumalı & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 \\
+\midrule
+Duvarlı & DQN (ortama özel) & -8.00 & -44.14 & -1132.77 & -7.10 & -39.11 & -470.30 & -8.30 & -33.42 & -614.46 & -13.16 & -39.21 & -430.35 \\
+ & DQN (temel model) & -3.73 & -8.24 & -1929.80 & -4.05 & -30.61 & -1986.84 & -4.03 & -29.50 & -1308.81 & -4.61 & -30.95 & -1369.23 \\
+ & Greedy & -277.77 & -867.29 & -4705.31 & -253.66 & -1038.70 & -5417.26 & -179.57 & -1034.18 & -4968.67 & -101.96 & -689.21 & -3570.14 \\
+ & Bağlantı-korumalı & -2.00 & -2.21 & -2.00 & -2.12 & -4.64 & -8.85 & -2.18 & -5.95 & -16.33 & -2.07 & -4.81 & -17.41 \\
+\midrule
+Rüzgârlı & DQN (ortama özel) & -2.89 & -5.99 & -127.16 & -8.73 & -29.31 & -441.72 & -6.09 & -31.04 & -166.73 & -9.11 & -50.12 & -200.00 \\
+ & DQN (temel model) & -6.63 & -18.01 & -1863.60 & -7.20 & -40.39 & -2017.97 & -9.23 & -29.21 & -1217.15 & -10.16 & -41.04 & -1302.11 \\
+ & Greedy & -259.74 & -816.14 & -4457.53 & -235.76 & -977.15 & -5110.83 & -168.95 & -969.30 & -4690.15 & -98.11 & -650.91 & -3457.51 \\
+ & Bağlantı-korumalı & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 & -2.00 \\
+\midrule
+Duvar+Rüzgâr & DQN (ortama özel) & -2.90 & -28.31 & -29.71 & -3.60 & -38.10 & -236.23 & -8.11 & -46.27 & -210.72 & -6.26 & -34.56 & -111.40 \\
+ & DQN (temel model) & -7.76 & -20.66 & -1855.19 & -8.65 & -45.81 & -1995.09 & -10.85 & -36.17 & -1188.44 & -11.80 & -42.10 & -1296.78 \\
+ & Greedy & -254.03 & -809.44 & -4435.40 & -231.27 & -970.72 & -5093.03 & -163.96 & -964.43 & -4673.01 & -92.26 & -644.85 & -3415.36 \\
+ & Bağlantı-korumalı & -2.00 & -2.19 & -2.00 & -2.09 & -4.44 & -9.08 & -2.40 & -5.10 & -14.93 & -2.03 & -3.77 & -13.91 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{DQN (ortama özel) ile diğer algoritmaların aynı dünyalarda eşleştirilmiş karşılaştırması.}
+\label{tab:tests_algoritma}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrr}
+\toprule
+Konfig. & Karşılaştırma & N & Başarı A \% & Başarı B \% & $\Delta$Başarı (pp) & p (Holm) & $\Delta$Kapsama (pp) & p (Holm) & r\_rb & $\Delta$Ödül/adım ($\times$10$^3$) & p (Holm) \\
+\midrule
+2D$\times$1H & dqn@serbest vs dqn\_base@serbest & 1000 & 100.0 & 100.0 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 100.0 & 17.8 & +82.2 & <0.001 & +81.8 & <0.001 & +1.00 & +361.18 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 100.0 & 100.0 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & -18.00 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 90.2 & 91.6 & -1.4 & 0.608 & -1.4 & 0.211 & -0.54 & +0.66 & 1.000 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 90.2 & 17.1 & +73.1 & <0.001 & +72.7 & <0.001 & +1.00 & +346.52 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 90.2 & 92.1 & -1.9 & 0.128 & -1.9 & 0.050 & -0.54 & -18.84 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 97.9 & 96.3 & +1.6 & 1.000 & +1.4 & 0.923 & +0.33 & -0.83 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 97.9 & 17.8 & +80.1 & <0.001 & +79.6 & <0.001 & +1.00 & +318.87 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 97.9 & 100.0 & -2.1 & <0.001 & -2.1 & <0.001 & -1.00 & -25.07 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 92.0 & 88.2 & +3.8 & <0.001 & +3.6 & <0.001 & +0.62 & +13.12 & 1.000 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 92.0 & 17.1 & +74.9 & <0.001 & +74.4 & <0.001 & +1.00 & +319.70 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 92.0 & 92.2 & -0.2 & 1.000 & -0.2 & 1.000 & -0.08 & -11.62 & <0.001 \\
+\midrule
+2D$\times$10H & dqn@serbest vs dqn\_base@serbest & 1000 & 89.5 & 89.5 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 89.5 & 0.8 & +88.7 & <0.001 & +80.7 & <0.001 & +1.00 & +865.51 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 89.5 & 100.0 & -10.5 & <0.001 & -4.2 & <0.001 & -1.00 & -17.46 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 50.0 & 56.7 & -6.7 & 0.063 & -5.0 & <0.001 & -0.20 & -29.83 & <0.001 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 50.0 & 0.4 & +49.6 & <0.001 & +63.3 & <0.001 & +0.99 & +816.60 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 50.0 & 57.2 & -7.2 & 0.018 & -1.9 & 1.000 & -0.08 & -43.15 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 46.6 & 71.0 & -24.4 & <0.001 & -14.1 & <0.001 & -0.52 & +3.50 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 46.6 & 0.8 & +45.8 & <0.001 & +58.5 & <0.001 & +0.99 & +794.79 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 46.6 & 100.0 & -53.4 & <0.001 & -27.0 & <0.001 & -1.00 & -28.90 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 45.2 & 47.6 & -2.4 & 1.000 & +2.2 & 0.947 & +0.09 & -9.40 & 0.162 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 45.2 & 0.3 & +44.9 & <0.001 & +65.4 & <0.001 & +0.99 & +767.61 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 45.2 & 56.7 & -11.5 & <0.001 & +0.2 & 1.000 & +0.01 & -34.58 & <0.001 \\
+\midrule
+2D$\times$100H & dqn@serbest vs dqn\_base@serbest & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +3.7 & <0.001 & +0.36 & +2714.88 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 0.0 & 100.0 & -100.0 & <0.001 & -91.0 & <0.001 & -1.00 & -1962.72 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +22.9 & <0.001 & +0.84 & +790.66 & <0.001 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +26.1 & <0.001 & +0.94 & +3488.23 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 0.0 & 14.0 & -14.0 & <0.001 & -26.1 & <0.001 & -0.68 & -1104.30 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 8.0 & 0.0 & +8.0 & <0.001 & +70.0 & <0.001 & +1.00 & +1711.54 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 8.0 & 0.0 & +8.0 & <0.001 & +72.3 & <0.001 & +1.00 & +4233.44 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 8.0 & 100.0 & -92.0 & <0.001 & -22.5 & <0.001 & -1.00 & -176.45 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +43.1 & <0.001 & +1.00 & +1789.28 & <0.001 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +45.3 & <0.001 & +1.00 & +4297.06 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 0.0 & 15.0 & -15.0 & <0.001 & -7.8 & <0.001 & -0.25 & -35.10 & <0.001 \\
+\midrule
+3D$\times$1H & dqn@serbest vs dqn\_base@serbest & 1000 & 99.9 & 99.9 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 99.9 & 21.4 & +78.5 & <0.001 & +78.3 & <0.001 & +1.00 & +331.90 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 99.9 & 100.0 & -0.1 & 1.000 & -0.1 & 1.000 & -1.00 & -32.96 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 90.1 & 90.9 & -0.8 & 1.000 & -0.7 & 1.000 & -0.24 & +8.68 & 0.013 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 90.1 & 20.7 & +69.4 & <0.001 & +69.5 & <0.001 & +1.00 & +326.33 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 90.1 & 91.8 & -1.7 & 0.736 & -1.4 & 0.717 & -0.37 & -24.85 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 93.4 & 94.5 & -1.1 & 1.000 & -1.2 & 1.000 & -0.22 & -7.25 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 93.4 & 21.4 & +72.0 & <0.001 & +72.0 & <0.001 & +1.00 & +285.72 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 93.4 & 100.0 & -6.6 & <0.001 & -6.4 & <0.001 & -1.00 & -44.21 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 91.5 & 86.4 & +5.1 & <0.001 & +4.8 & <0.001 & +0.59 & +17.94 & 0.004 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 91.5 & 20.7 & +70.8 & <0.001 & +70.6 & <0.001 & +1.00 & +298.74 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 91.5 & 91.8 & -0.3 & 1.000 & -0.3 & 1.000 & -0.09 & -18.84 & <0.001 \\
+\midrule
+3D$\times$10H & dqn@serbest vs dqn\_base@serbest & 1000 & 83.2 & 83.2 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 83.2 & 0.5 & +82.7 & <0.001 & +80.8 & <0.001 & +1.00 & +1018.69 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 83.2 & 100.0 & -16.8 & <0.001 & -8.3 & <0.001 & -1.00 & -39.81 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 58.4 & 53.6 & +4.8 & 0.736 & +3.4 & 0.048 & +0.16 & -4.65 & 0.430 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 58.4 & 0.3 & +58.1 & <0.001 & +74.0 & <0.001 & +1.00 & +993.83 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 58.4 & 55.0 & +3.4 & 1.000 & +2.1 & 0.377 & +0.12 & -36.67 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 65.5 & 64.7 & +0.8 & 1.000 & +4.0 & 0.002 & +0.20 & +9.01 & 1.000 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 65.5 & 0.3 & +65.2 & <0.001 & +76.9 & <0.001 & +1.00 & +941.27 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 65.5 & 100.0 & -34.5 & <0.001 & -12.4 & <0.001 & -1.00 & -46.84 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 56.8 & 40.8 & +16.0 & <0.001 & +7.2 & <0.001 & +0.29 & +8.38 & 0.007 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 56.8 & 0.2 & +56.6 & <0.001 & +71.2 & <0.001 & +1.00 & +923.55 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 56.8 & 54.7 & +2.1 & 1.000 & -0.8 & 1.000 & -0.02 & -38.46 & <0.001 \\
+\midrule
+3D$\times$100H & dqn@serbest vs dqn\_base@serbest & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +3.5 & <0.001 & +0.40 & +3308.72 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 0.0 & 100.0 & -100.0 & <0.001 & -90.6 & <0.001 & -1.00 & -2045.94 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +30.7 & <0.001 & +0.95 & +1486.99 & <0.001 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +33.8 & <0.001 & +0.99 & +4799.02 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 0.0 & 17.9 & -17.9 & <0.001 & -25.7 & <0.001 & -0.67 & -447.79 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 20.2 & 0.0 & +20.2 & <0.001 & +47.9 & <0.001 & +0.94 & +1561.17 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 20.2 & 0.0 & +20.2 & <0.001 & +50.5 & <0.001 & +0.98 & +4545.18 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 20.2 & 100.0 & -79.8 & <0.001 & -43.7 & <0.001 & -1.00 & -481.97 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 0.2 & 0.0 & +0.2 & 1.000 & +41.4 & <0.001 & +0.98 & +1723.57 & <0.001 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 0.2 & 0.0 & +0.2 & 1.000 & +43.7 & <0.001 & +1.00 & +4711.65 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 0.2 & 17.9 & -17.7 & <0.001 & -15.2 & <0.001 & -0.43 & -223.05 & <0.001 \\
+\midrule
+5D$\times$1H & dqn@serbest vs dqn\_base@serbest & 1000 & 99.9 & 99.9 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 99.9 & 30.6 & +69.3 & <0.001 & +69.2 & <0.001 & +1.00 & +262.43 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 99.9 & 100.0 & -0.1 & 1.000 & -0.1 & 1.000 & -1.00 & -43.62 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 89.8 & 91.4 & -1.6 & 1.000 & -1.4 & 1.000 & -0.28 & -8.23 & <0.001 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 89.8 & 29.2 & +60.6 & <0.001 & +60.7 & <0.001 & +0.99 & +240.01 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 89.8 & 92.0 & -2.2 & 0.210 & -2.0 & 0.168 & -0.40 & -52.02 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 94.6 & 93.4 & +1.2 & 1.000 & +1.5 & 1.000 & +0.22 & -13.68 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 94.6 & 30.6 & +64.0 & <0.001 & +64.3 & <0.001 & +1.00 & +213.98 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 94.6 & 100.0 & -5.4 & <0.001 & -5.0 & <0.001 & -1.00 & -63.88 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 89.4 & 85.4 & +4.0 & 0.006 & +4.2 & <0.001 & +0.44 & -8.24 & <0.001 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 89.4 & 29.2 & +60.2 & <0.001 & +60.5 & <0.001 & +1.00 & +207.00 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 89.4 & 92.0 & -2.6 & 0.171 & -2.2 & 0.230 & -0.33 & -58.32 & <0.001 \\
+\midrule
+5D$\times$10H & dqn@serbest vs dqn\_base@serbest & 1000 & 86.1 & 86.1 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 86.1 & 0.1 & +86.0 & <0.001 & +82.5 & <0.001 & +1.00 & +1019.78 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 86.1 & 100.0 & -13.9 & <0.001 & -7.0 & <0.001 & -1.00 & -47.80 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 62.1 & 53.5 & +8.6 & <0.001 & +3.8 & <0.001 & +0.23 & -2.41 & 0.149 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 62.1 & 0.1 & +62.0 & <0.001 & +76.5 & <0.001 & +1.00 & +993.64 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 62.1 & 58.7 & +3.4 & 1.000 & -3.8 & 0.007 & -0.19 & -39.31 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 64.9 & 66.5 & -1.6 & 1.000 & -0.1 & 1.000 & -0.01 & -5.59 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 64.9 & 0.1 & +64.8 & <0.001 & +76.0 & <0.001 & +1.00 & +931.35 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 64.9 & 100.0 & -35.1 & <0.001 & -13.5 & <0.001 & -1.00 & -60.78 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 55.6 & 43.0 & +12.6 & <0.001 & +4.0 & <0.001 & +0.20 & -10.07 & 1.000 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 55.6 & 0.1 & +55.5 & <0.001 & +71.8 & <0.001 & +1.00 & +908.79 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 55.6 & 60.0 & -4.4 & 1.000 & -9.3 & <0.001 & -0.47 & -53.79 & <0.001 \\
+\midrule
+5D$\times$100H & dqn@serbest vs dqn\_base@serbest & 1000 & 0.1 & 0.1 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 0.1 & 0.0 & +0.1 & 1.000 & +5.2 & <0.001 & +0.35 & +3421.51 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 0.1 & 100.0 & -99.9 & <0.001 & -85.8 & <0.001 & -1.00 & -1397.54 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 0.1 & 0.0 & +0.1 & 1.000 & +36.6 & <0.001 & +0.91 & +691.40 & <0.001 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 0.1 & 0.0 & +0.1 & 1.000 & +41.2 & <0.001 & +0.97 & +4104.60 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 0.1 & 17.9 & -17.8 & <0.001 & -29.7 & <0.001 & -0.78 & -580.59 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 39.4 & 0.0 & +39.4 & <0.001 & +64.7 & <0.001 & +0.98 & +1028.44 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 39.4 & 0.0 & +39.4 & <0.001 & +69.1 & <0.001 & +0.99 & +4272.45 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 39.4 & 100.0 & -60.6 & <0.001 & -22.0 & <0.001 & -1.00 & -252.03 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 0.2 & 0.0 & +0.2 & 1.000 & +42.7 & <0.001 & +0.97 & +950.41 & <0.001 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 0.2 & 0.0 & +0.2 & 1.000 & +47.0 & <0.001 & +1.00 & +4205.50 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 0.2 & 17.1 & -16.9 & <0.001 & -24.5 & <0.001 & -0.72 & -203.28 & <0.001 \\
+\midrule
+10D$\times$1H & dqn@serbest vs dqn\_base@serbest & 1000 & 99.8 & 99.8 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 99.8 & 44.6 & +55.2 & <0.001 & +54.5 & <0.001 & +1.00 & +186.53 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 99.8 & 100.0 & -0.2 & 1.000 & -0.2 & 1.000 & -1.00 & -70.48 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 87.8 & 91.1 & -3.3 & 0.072 & -3.2 & 0.044 & -0.33 & -35.88 & <0.001 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 87.8 & 42.4 & +45.4 & <0.001 & +44.8 & <0.001 & +0.97 & +135.79 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 87.8 & 92.2 & -4.4 & <0.001 & -4.3 & <0.001 & -0.47 & -107.57 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 94.0 & 93.6 & +0.4 & 1.000 & +0.6 & 1.000 & +0.06 & -30.01 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 94.0 & 44.6 & +49.4 & <0.001 & +49.1 & <0.001 & +0.97 & +126.85 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 94.0 & 100.0 & -6.0 & <0.001 & -5.7 & <0.001 & -1.00 & -106.03 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 90.2 & 85.7 & +4.5 & 0.001 & +4.5 & <0.001 & +0.42 & -25.36 & <0.001 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 90.2 & 42.4 & +47.8 & <0.001 & +47.3 & <0.001 & +0.97 & +118.96 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 90.2 & 92.2 & -2.0 & 1.000 & -1.9 & 0.710 & -0.28 & -101.80 & <0.001 \\
+\midrule
+10D$\times$10H & dqn@serbest vs dqn\_base@serbest & 1000 & 82.8 & 82.8 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 82.8 & 0.4 & +82.4 & <0.001 & +73.1 & <0.001 & +1.00 & +657.76 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 82.8 & 100.0 & -17.2 & <0.001 & -7.5 & <0.001 & -1.00 & -79.98 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 60.2 & 51.7 & +8.5 & <0.001 & +2.4 & 0.073 & +0.15 & -9.51 & 1.000 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 60.2 & 0.1 & +60.1 & <0.001 & +66.8 & <0.001 & +0.99 & +629.27 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 60.2 & 58.6 & +1.6 & 1.000 & -8.2 & <0.001 & -0.45 & -64.25 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 49.9 & 65.0 & -15.1 & <0.001 & -4.4 & 0.002 & -0.19 & -14.81 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 49.9 & 0.3 & +49.6 & <0.001 & +62.9 & <0.001 & +0.99 & +581.94 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 49.9 & 100.0 & -50.1 & <0.001 & -17.9 & <0.001 & -1.00 & -105.99 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 58.6 & 41.2 & +17.4 & <0.001 & +5.8 & <0.001 & +0.29 & +7.15 & 0.057 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 58.6 & 0.1 & +58.5 & <0.001 & +66.4 & <0.001 & +1.00 & +589.60 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 58.6 & 61.0 & -2.4 & 1.000 & -9.4 & <0.001 & -0.51 & -58.36 & <0.001 \\
+\midrule
+10D$\times$100H & dqn@serbest vs dqn\_base@serbest & 1000 & 0.5 & 0.5 & +0.0 & 1.000 & +0.0 & 1.000 & +0.00 & +0.00 & 1.000 \\
+ & dqn@serbest vs greedy\_distance@serbest & 1000 & 0.5 & 0.0 & +0.5 & 1.000 & +1.3 & 1.000 & -0.06 & +1774.75 & <0.001 \\
+ & dqn@serbest vs connectivity\_current@serbest & 1000 & 0.5 & 100.0 & -99.5 & <0.001 & -79.1 & <0.001 & -1.00 & -1512.37 & <0.001 \\
+ & dqn@duvar vs dqn\_base@duvar & 1000 & 0.1 & 0.1 & +0.0 & 1.000 & +39.1 & <0.001 & +0.92 & +887.17 & <0.001 \\
+ & dqn@duvar vs greedy\_distance@duvar & 1000 & 0.1 & 0.0 & +0.1 & 1.000 & +39.1 & <0.001 & +0.94 & +2630.78 & <0.001 \\
+ & dqn@duvar vs connectivity\_current@duvar & 1000 & 0.1 & 18.7 & -18.6 & <0.001 & -36.7 & <0.001 & -0.97 & -429.14 & <0.001 \\
+ & dqn@ruzgar vs dqn\_base@ruzgar & 1000 & 29.2 & 0.0 & +29.2 & <0.001 & +50.4 & <0.001 & +0.96 & +1055.55 & <0.001 \\
+ & dqn@ruzgar vs greedy\_distance@ruzgar & 1000 & 29.2 & 0.0 & +29.2 & <0.001 & +51.2 & <0.001 & +0.98 & +2786.62 & <0.001 \\
+ & dqn@ruzgar vs connectivity\_current@ruzgar & 1000 & 29.2 & 100.0 & -70.8 & <0.001 & -29.8 & <0.001 & -1.00 & -369.21 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn\_base@duvar\_ruzgar & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +33.3 & <0.001 & +0.95 & +1100.04 & <0.001 \\
+ & dqn@duvar\_ruzgar vs greedy\_distance@duvar\_ruzgar & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +33.4 & <0.001 & +0.98 & +2796.91 & <0.001 \\
+ & dqn@duvar\_ruzgar vs connectivity\_current@duvar\_ruzgar & 1000 & 0.0 & 15.6 & -15.6 & <0.001 & -43.0 & <0.001 & -1.00 & -144.42 & <0.001 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Ortamın etkisi: DQN (ortama özel), her ortam vs. serbest (aynı dünyalar).}
+\label{tab:tests_ortam_etkisi}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrrr}
+\toprule
+Konfig. & Karşılaştırma & N & Başarı A \% & Başarı B \% & $\Delta$Başarı (pp) & p (Holm) & $\Delta$Kapsama (pp) & p (Holm) & r\_rb & $\Delta$Ödül/adım ($\times$10$^3$) & p (Holm) \\
+\midrule
+2D$\times$1H & dqn@duvar vs dqn@serbest & 1000 & 90.2 & 100.0 & -9.8 & <0.001 & -9.8 & <0.001 & -1.00 & -9.90 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 97.9 & 100.0 & -2.1 & <0.001 & -2.1 & <0.001 & -1.00 & -21.14 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 92.0 & 100.0 & -8.0 & <0.001 & -8.0 & <0.001 & -1.00 & -15.81 & <0.001 \\
+\midrule
+2D$\times$10H & dqn@duvar vs dqn@serbest & 1000 & 50.0 & 89.5 & -39.5 & <0.001 & -18.1 & <0.001 & -0.76 & -43.53 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 46.6 & 89.5 & -42.9 & <0.001 & -22.7 & <0.001 & -0.90 & -16.50 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 45.2 & 89.5 & -44.3 & <0.001 & -16.6 & <0.001 & -0.76 & -37.83 & <0.001 \\
+\midrule
+2D$\times$100H & dqn@duvar vs dqn@serbest & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +22.4 & <0.001 & +0.82 & +791.75 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 8.0 & 0.0 & +8.0 & <0.001 & +68.5 & <0.001 & +0.99 & +1775.79 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +41.3 & <0.001 & +0.99 & +1860.28 & <0.001 \\
+\midrule
+3D$\times$1H & dqn@duvar vs dqn@serbest & 1000 & 90.1 & 99.9 & -9.8 & <0.001 & -9.5 & <0.001 & -0.98 & -2.06 & 0.130 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 93.4 & 99.9 & -6.5 & <0.001 & -6.3 & <0.001 & -0.97 & -26.80 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 91.5 & 99.9 & -8.4 & <0.001 & -8.4 & <0.001 & -0.98 & -10.63 & <0.001 \\
+\midrule
+3D$\times$10H & dqn@duvar vs dqn@serbest & 1000 & 58.4 & 83.2 & -24.8 & <0.001 & -7.0 & <0.001 & -0.37 & -20.15 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 65.5 & 83.2 & -17.7 & <0.001 & -4.1 & <0.001 & -0.24 & -13.25 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 56.8 & 83.2 & -26.4 & <0.001 & -10.2 & <0.001 & -0.47 & -25.19 & <0.001 \\
+\midrule
+3D$\times$100H & dqn@duvar vs dqn@serbest & 1000 & 0.0 & 0.0 & +0.0 & 1.000 & +30.3 & <0.001 & +0.93 & +1509.90 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 20.2 & 0.0 & +20.2 & <0.001 & +47.0 & <0.001 & +0.93 & +1549.05 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 0.2 & 0.0 & +0.2 & 1.000 & +40.2 & <0.001 & +0.96 & +1732.22 & <0.001 \\
+\midrule
+5D$\times$1H & dqn@duvar vs dqn@serbest & 1000 & 89.8 & 99.9 & -10.1 & <0.001 & -9.9 & <0.001 & -0.98 & -18.91 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 94.6 & 99.9 & -5.3 & <0.001 & -4.9 & <0.001 & -0.96 & -36.64 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 89.4 & 99.9 & -10.5 & <0.001 & -10.1 & <0.001 & -0.98 & -40.71 & <0.001 \\
+\midrule
+5D$\times$10H & dqn@duvar vs dqn@serbest & 1000 & 62.1 & 86.1 & -24.0 & <0.001 & -6.1 & <0.001 & -0.35 & -21.12 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 64.9 & 86.1 & -21.2 & <0.001 & -6.5 & <0.001 & -0.37 & -20.93 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 55.6 & 86.1 & -30.5 & <0.001 & -11.0 & <0.001 & -0.52 & -39.18 & <0.001 \\
+\midrule
+5D$\times$100H & dqn@duvar vs dqn@serbest & 1000 & 0.1 & 0.1 & +0.0 & 1.000 & +36.0 & <0.001 & +0.91 & +703.76 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 39.4 & 0.1 & +39.3 & <0.001 & +63.7 & <0.001 & +0.98 & +1128.19 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 0.2 & 0.1 & +0.1 & 1.000 & +41.7 & <0.001 & +0.96 & +1076.45 & <0.001 \\
+\midrule
+10D$\times$1H & dqn@duvar vs dqn@serbest & 1000 & 87.8 & 99.8 & -12.0 & <0.001 & -11.9 & <0.001 & -0.98 & -47.55 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 94.0 & 99.8 & -5.8 & <0.001 & -5.5 & <0.001 & -0.93 & -55.09 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 90.2 & 99.8 & -9.6 & <0.001 & -9.5 & <0.001 & -0.98 & -60.20 & <0.001 \\
+\midrule
+10D$\times$10H & dqn@duvar vs dqn@serbest & 1000 & 60.2 & 82.8 & -22.6 & <0.001 & -6.8 & <0.001 & -0.37 & -26.69 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 49.9 & 82.8 & -32.9 & <0.001 & -10.4 & <0.001 & -0.50 & -37.37 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 58.6 & 82.8 & -24.2 & <0.001 & -7.5 & <0.001 & -0.38 & -25.32 & <0.001 \\
+\midrule
+10D$\times$100H & dqn@duvar vs dqn@serbest & 1000 & 0.1 & 0.5 & -0.4 & 1.000 & +37.8 & <0.001 & +0.90 & +886.97 & <0.001 \\
+ & dqn@ruzgar vs dqn@serbest & 1000 & 29.2 & 0.5 & +28.7 & <0.001 & +49.3 & <0.001 & +0.95 & +1115.45 & <0.001 \\
+ & dqn@duvar\_ruzgar vs dqn@serbest & 1000 & 0.0 & 0.5 & -0.5 & 1.000 & +31.6 & <0.001 & +0.92 & +1161.40 & <0.001 \\
+\bottomrule
+\end{tabular}}
+\end{table*}\clearpage
+\end{document}
