@@ -1,14 +1,18 @@
 """
 Bilimsel degerlendirme (benchmark) — mimari v2 (karar D17).
 
-    python benchmark.py --run runs/ana --out results/bench_ana            # tam izgara, N=200
-    python benchmark.py --run runs/ana --model-iteration 40 --episodes 500 --out results/bench_it40
+    python benchmark.py --run runs/ana_s0 runs/ana_s1 runs/ana_s2 --out results/bench_ana   # 3 tohum + tabanlar
+    python benchmark.py --run runs/ana_s0 --model-iteration 40 --episodes 500 --out results/bench_it40
     python benchmark.py --out results/bench_tabanlar --algorithms greedy_distance connectivity_current
-    python benchmark.py --run runs/ana --out results/x --envs duvarli_ruzgarli --thresholds 200 --uavs 5 --goals 10
+    python benchmark.py --run runs/ana_s0 --out results/x --envs duvarli_ruzgarli --visits coklu \
+                        --grounds var --thresholds 200 --uavs 5 --goals 10
 
 Tasarim
 -------
-* Kosullar: egitimle ayni izgara (ortam x esik x drone x hedef).
+* Kosullar: egitimle ayni izgara (ortam x ziyaret x ground x esik x drone x hedef).
+* DQN: her egitim kosusu (tohum) ayri bir algoritma olarak degerlendirilir:
+  dqn_s0, dqn_s1, ... (tohum config.json'dan). Tablolar tohumlari ayri ve
+  ortalama +- standart sapma olarak verir.
 * Dunyalar: "bench" bolumunden k = 0..N-1. Egitimde HIC kullanilmamis, ama tum
   kosul ve algoritmalar icin AYNI (ortak rastgele sayilar). Her kosul dunyanin
   on ekini kullanir (3 drone = ilk 3 drone, 10 hedef = ilk 10 hedef).
@@ -19,8 +23,9 @@ Tasarim
 * Kesinti: parca parca atomik yazilir; ayni komut kaldigi yerden devam eder.
   Cikti klasoru ilk calistirmada model ozeti ve protokolle kilitlenir.
 
-Cikti:  <out>/<ortam>/esik_<T>/drone_<N>/hedef_<M>/<algoritma>/ep_*.parquet
-        <out>/<ortam>/esik_<T>/drone_<N>/hedef_<M>/tablo.md        (kosulun kendi tablosu)
+Cikti:  <out>/<kosul klasoru>/<algoritma>/ep_*.parquet
+        <out>/<kosul klasoru>/tablo.md        (kosulun kendi tablosu)
+        kosul klasoru = <ortam>/ziyaret_<..>/ground_<..>/esik_<T>/drone_<N>/hedef_<M>
         <out>/tablolar/*.md, *.csv                                  (birlesik tablolar)
 """
 
@@ -59,13 +64,12 @@ def _init(nice: int) -> None:
 def _algorithm(algo: str, cfg: Dict):
     if algo in _ALG:
         return _ALG[algo]
-    if algo == "dqn":
+    if algo.startswith("dqn"):
         from algorithms.model import DroneDQNAlgorithm
         from algorithms.reinforcementagent import load_checkpoint
 
-        learner, _ = load_checkpoint(cfg["model_path"], with_optimizer=False)
-        alg = DroneDQNAlgorithm(learner=learner, training=False, epsilon=0.0,
-                                max_episode_steps=cfg["max_steps"])
+        learner, _ = load_checkpoint(cfg["models"][algo]["model_path"], with_optimizer=False)
+        alg = DroneDQNAlgorithm(learner=learner, training=False, epsilon=0.0)   # sinir: run_episode
     else:
         from simulation_core.registry import AlgorithmRegistry
 
@@ -94,7 +98,8 @@ def run_chunk(cond_key: str, algo: str, start: int, stop: int, cfg: Dict, folder
     cond = Condition.from_key(cond_key)
     alg = _algorithm(algo, cfg)
     reward_cfg = AgentConfig.from_dict(cfg["agent"]) if cfg.get("agent") else AgentConfig()
-    dec = _Decisions() if algo == "dqn" else None
+    is_dqn = algo.startswith("dqn")
+    dec = _Decisions() if is_dqn else None
     if dec is not None:
         alg.recorder = dec
     engine = make_engine(cond)
@@ -104,8 +109,9 @@ def run_chunk(cond_key: str, algo: str, start: int, stop: int, cfg: Dict, folder
         world = build_world("bench", k, cfg["master_seed"])
         if dec is not None:
             dec.ctx = {"episode": k, "world_index": k}
-        res = run_episode(engine, alg, world, cond, max_steps=cfg["max_steps"], reward_cfg=reward_cfg,
-                          extra={"algo": algo, "episode": k, "model_sha256": cfg.get("model_sha256") if algo == "dqn" else "",
+        res = run_episode(engine, alg, world, cond, hard_cap=cfg["max_steps"], reward_cfg=reward_cfg,
+                          extra={"algo": algo, "episode": k,
+                                 "model_sha256": cfg["models"][algo]["model_sha256"] if is_dqn else "",
                                  "code_commit": cfg["code"].get("git_commit") or ""})
         rows.append(res.row)
     if dec is not None and dec.rows:
@@ -126,14 +132,14 @@ def main() -> None:
     from experiments.training import _Pool, _raise_interrupt
 
     ap = argparse.ArgumentParser(description="Ortak dunyali benchmark (mimari v2)")
-    ap.add_argument("--run", default="", help="egitim kosusu (runs/<isim>); dqn icin gerekli")
+    ap.add_argument("--run", nargs="+", default=[], help="egitim kosulari (runs/<isim> ...); her biri bir tohum")
     ap.add_argument("--model-iteration", type=int, default=None, help="varsayilan: son model (latest.pt)")
     ap.add_argument("--algorithms", nargs="+", default=["dqn", *BASELINES])
     ap.add_argument("--episodes", type=int, default=200, help="HER kosul ve algoritma icin bolum sayisi")
     ap.add_argument("--chunk", type=int, default=25)
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("--master-seed", type=int, default=2026)
-    ap.add_argument("--max-steps", type=int, default=None)
+    ap.add_argument("--max-steps", type=int, default=None, help="guvenlik tavani (bolum siniri bolume ozgu)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--tables-only", action="store_true")
     add_grid_arguments(ap)
@@ -150,39 +156,64 @@ def main() -> None:
         build_tables(a.out)
         return
 
-    cfg: Dict = {"master_seed": a.master_seed, "max_steps": a.max_steps or 4000, "agent": None,
-                 "code": code_version(), "environment": environment_info()}
+    from experiments.training import DEFAULT_MAX_STEPS
+
+    from experiments import timeout as T
+
+    cfg: Dict = {"master_seed": a.master_seed, "max_steps": a.max_steps or DEFAULT_MAX_STEPS, "agent": None,
+                 "timeout_rule": {"kappa": T.KAPPA, "margin": T.MARGIN, "hard_cap": a.max_steps or DEFAULT_MAX_STEPS},
+                 "models": {}, "code": code_version(), "environment": environment_info()}
+    algorithms = [x for x in a.algorithms if x != "dqn"]
     if "dqn" in a.algorithms:
         if not a.run:
             sys.exit("dqn icin --run gerekli")
-        run_cfg = read_json(os.path.join(a.run, "config.json"))
-        if run_cfg is None:
-            sys.exit(f"Egitim kosusu bulunamadi: {a.run}")
-        mp = (os.path.join(a.run, "global", f"model_iter_{a.model_iteration:04d}.pt")
-              if a.model_iteration is not None else os.path.join(a.run, "global", "latest.pt"))
-        if not os.path.exists(mp):
-            sys.exit(f"Model yok: {mp}")
         from algorithms.reinforcementagent import load_checkpoint
 
-        _, extra = load_checkpoint(mp, with_optimizer=False)
-        cfg.update(model_path=os.path.abspath(mp), model_sha256=file_sha256(mp),
-                   model_iteration=extra.get("iteration"), agent=run_cfg["agent"],
-                   max_steps=a.max_steps or run_cfg["max_steps"], run=os.path.abspath(a.run))
+        dqn_algos = []
+        run_steps = set()
+        for run in a.run:
+            run_cfg = read_json(os.path.join(run, "config.json"))
+            if run_cfg is None:
+                sys.exit(f"Egitim kosusu bulunamadi: {run}")
+            mp = (os.path.join(run, "global", f"model_iter_{a.model_iteration:04d}.pt")
+                  if a.model_iteration is not None else os.path.join(run, "global", "latest.pt"))
+            if not os.path.exists(mp):
+                sys.exit(f"Model yok: {mp}")
+            _, extra = load_checkpoint(mp, with_optimizer=False)
+            name = f"dqn_s{int(run_cfg.get('seed', 0))}"
+            if name in cfg["models"]:
+                sys.exit(f"Ayni tohumlu iki kosu verildi: {name}")
+            if cfg["agent"] is not None and cfg["agent"] != run_cfg["agent"]:
+                sys.exit("Kosularin ajan yapilandirmasi farkli; ayni benchmark'ta karsilastirilamaz.")
+            cfg["agent"] = run_cfg["agent"]
+            run_steps.add(int(run_cfg["max_steps"]))
+            cfg["models"][name] = {"model_path": os.path.abspath(mp), "model_sha256": file_sha256(mp),
+                                   "model_iteration": extra.get("iteration"), "run": os.path.abspath(run),
+                                   "seed": int(run_cfg.get("seed", 0))}
+            dqn_algos.append(name)
+        if len(run_steps) != 1:
+            sys.exit(f"Kosularin adim siniri farkli: {sorted(run_steps)}")
+        cfg["max_steps"] = a.max_steps or run_steps.pop()
+        algorithms = sorted(dqn_algos) + algorithms
 
     old = read_json(lock_path)
-    fixed = ("master_seed", "max_steps", "model_sha256")
     if old is not None:
-        diff = [k for k in fixed if old.get(k) != cfg.get(k)]
+        diff = [k for k in ("master_seed", "max_steps", "timeout_rule") if old.get(k) != cfg.get(k)]
+        for name, m in cfg["models"].items():
+            o = (old.get("models") or {}).get(name)
+            if o is not None and o.get("model_sha256") != m["model_sha256"]:
+                diff.append(name)
         if diff:
             sys.exit(f"{a.out} baska protokol/modelle olusturulmus ({diff}). Baska --out kullanin.")
-        cfg["model_path"] = old.get("model_path", cfg.get("model_path"))
-    write_json(lock_path, {**cfg, "algorithms": a.algorithms, "episodes": a.episodes,
-                           "grid": {"envs": a.envs, "thresholds": a.thresholds, "uavs": a.uavs, "goals": a.goals}})
+        cfg["models"] = {**(old.get("models") or {}), **cfg["models"]}
+    write_json(lock_path, {**cfg, "algorithms": algorithms, "episodes": a.episodes,
+                           "grid": {"envs": a.envs, "visits": a.visits, "grounds": a.grounds,
+                                    "thresholds": a.thresholds, "uavs": a.uavs, "goals": a.goals}})
 
     conds = conditions_from_args(a)
     tasks = []
     for c in conds:
-        for algo in a.algorithms:
+        for algo in algorithms:
             folder = os.path.join(a.out, c.folder, algo)
             done = done_episodes(folder)
             missing = [k for k in range(a.episodes) if k not in done]
@@ -193,12 +224,12 @@ def main() -> None:
                     run = []
                 if k is not None:
                     run.append(k)
-    tasks.sort(key=lambda t: -t[0].cost_hint() * (2 if t[1] == "dqn" else 1))
+    tasks.sort(key=lambda t: -t[0].cost_hint() * (2 if t[1].startswith("dqn") else 1))
     total = sum(t[3] - t[2] for t in tasks)
-    print(f"{len(conds)} kosul x {len(a.algorithms)} algoritma x {a.episodes} bolum | "
+    print(f"{len(conds)} kosul x {len(algorithms)} algoritma x {a.episodes} bolum | "
           f"calistirilacak {total:,} bolum, {len(tasks)} parca, {a.workers} isci", flush=True)
-    if "dqn" in a.algorithms:
-        print(f"Model: {cfg['model_path']} (iterasyon {cfg.get('model_iteration')}, sha256 {cfg['model_sha256'][:12]})", flush=True)
+    for name, m in cfg["models"].items():
+        print(f"{name}: {m['model_path']} (iterasyon {m.get('model_iteration')}, sha256 {m['model_sha256'][:12]})", flush=True)
 
     t0 = time.time()
     finished = 0

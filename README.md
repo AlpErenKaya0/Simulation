@@ -36,14 +36,20 @@ This project provides a flexible simulation framework for studying heterogeneous
 Full description: [docs/MIMARI_V2.md](docs/MIMARI_V2.md) and [docs/KOD_DOKUMANTASYONU.md](docs/KOD_DOKUMANTASYONU.md).
 
 ```bash
-python train.py --name ana                                      # train (≤10 iterations per run; rerun to continue)
-python benchmark.py --run runs/ana --out results/bench_ana      # evaluate on unseen common worlds
-python tablolar.py results/bench_ana                            # rebuild tables
-python tools/replay.py --run runs/ana --iteration 12 \
-    --condition duvarli_ruzgarli/esik_200/drone_05/hedef_010 --episode 3
+python train.py --name ana_s0 --seed 0      # train (≤10 iterations per run; rerun the same command to continue)
+python train.py --name ana_s1 --seed 1      # same experiment, other training seed (≥3 seeds for papers)
+python train.py --name ana_s2 --seed 2
+python benchmark.py --run runs/ana_s0 runs/ana_s1 runs/ana_s2 --out results/bench_ana   # unseen common worlds
+python tablolar.py results/bench_ana        # rebuild tables
+python tools/replay.py --run runs/ana_s0 --iteration 12 \
+    --condition duvarli_ruzgarli/ziyaret_coklu/ground_var/esik_200/drone_05/hedef_010 --episode 3
 ```
 
-- One global DQN for all 720 conditions (4 environments × thresholds 50/100/200/500 × 2/3/5/10/20 drones × 1–100 goals).
+- One global DQN for all 2880 conditions (4 environments × single/multi visit × no ground/ground × thresholds 50/100/200/500 × 2/3/5/10/20 drones × 1–100 goals).
+- Multi visit: every goal must be visited 3 times with a 100-step cooldown (step clock, deterministic). Ground: a fixed station at the swarm centre is part of the network; goals lie within 0.8 × drones × threshold of it.
+- The network sees every goal and every drone individually (Deep Sets: shared MLP + mean/max pooling, no attention); every free goal is a leader candidate.
+- Fair, per-episode time limit: ⌈2.5 × reference⌉ + 200 steps, where the reference is a single virtual drone's nearest-goal tour; identical for every algorithm in the same episode (MIMARI_V2 §5).
+- Training budget per condition = β × its typical time limit (≈3 h per iteration); β and the global update count are measured once and frozen in `config.json`, so training is bit-reproducible on the same software/hardware (MIMARI_V2 §4).
 - Every drone decides every step; "keep" is always available; changing a decision costs −0.02 (switch component).
 - Reward components (decomposed Q heads): visit +1, success +5, disconnect −(2 + remaining + 5), step −0.002, switch −0.02.
 - Training and benchmark worlds come from disjoint seed spaces; within each, all conditions and algorithms share the same worlds (prefix design), verified with SHA-256 fingerprints.
@@ -133,7 +139,7 @@ pytest tests/ -v
 
 ## 🎮 UI Controls
 
-- **Condition & world panel**: choose environment, threshold, drone and goal counts, train/benchmark world and index; "Dünyayı Yükle" loads it with the same generator used by training and benchmark.
+- **Condition & world panel**: choose environment, visit mode, ground, threshold, drone and goal counts, train/benchmark world and index; "Dünyayı Yükle" loads it with the same generator used by training and benchmark.
 - **Modeli İzle**: runs the latest global model of a training run (`runs/<name>`) on the loaded world with ε = 0.
 - **Yapay Zeka Eğit**: starts `train.py --name <name>` as a subprocess (same code as the terminal); the stop button interrupts it safely.
 - **Algorithm Selection**, **Speed**, **Threshold**, **Hardware Mode** (Tello / CoDrone) as before.

@@ -88,9 +88,87 @@ class WorldTests(unittest.TestCase):
 
     def test_grid_size_and_folders_unique(self):
         conds = all_conditions()
-        self.assertEqual(len(conds), 720)
-        self.assertEqual(len({c.folder for c in conds}), 720)
-        self.assertEqual(Condition.from_key(conds[123].key), conds[123])
+        self.assertEqual(len(conds), 2880)
+        self.assertEqual(len({c.folder for c in conds}), 2880)
+        for c in conds[::97]:
+            self.assertEqual(Condition.from_key(c.key), c)
+            self.assertEqual(Condition.from_folder(c.folder), c)
+
+    def test_ground_goals_within_reach_and_prefix(self):
+        from experiments.conditions import GROUND_REACH
+        from simulation_core.worlds import GROUND_REACH as W_REACH
+        self.assertEqual(GROUND_REACH, W_REACH)
+        for k in range(6):
+            w = build_world("bench", k)
+            cx, cy = w.center
+            for u in (2, 5, 20):
+                for thr in THRESHOLDS:
+                    gl = w.goal_layout(u, thr, True)
+                    self.assertEqual(len(gl), MAX_GOALS)
+                    R = GROUND_REACH * u * thr
+                    for x, y in gl:
+                        self.assertLessEqual(math.hypot(x - cx, y - cy), R + 1e-6)
+                        self.assertTrue(BORDER <= x <= CANVAS_W - BORDER and BORDER <= y <= CANVAS_H - BORDER)
+                    self.assertEqual(gl, build_world("bench", k).goal_layout(u, thr, True))
+            # disk tum haritayi kapsiyorsa temel hedeflerle ayni
+            self.assertEqual(w.goal_layout(20, 500, True), w.goals)
+
+    def test_ground_loaded_at_center(self):
+        w = build_world("bench", 2)
+        eng = SimulationEngine(comm_thr=100)
+        load_into_engine(eng, w, uavs=5, goals=10, thr=100, walls=True, zones=False, ground=True)
+        self.assertEqual((eng.environment.ground.pos.x, eng.environment.ground.pos.y), w.center)
+        self.assertEqual([(g.pos.x, g.pos.y) for g in eng.goals], list(w.goal_layout(5, 100, True)[:10]))
+        # baslangicta drone'lar + ground bagli
+        pts = [(u.pos.x, u.pos.y) for u in eng.uavs] + [w.center]
+        self.assertLessEqual(mst_bottleneck(pts), 100 + 1e-6)
+
+
+class RevisitTests(unittest.TestCase):
+    """Coklu ziyaret: adim saati, bekleme suresi, hedef basina K ziyaret, basari."""
+
+    def test_revisit_step_clock(self):
+        from experiments.conditions import REVISIT_COOLDOWN, REVISIT_VISITS
+        from experiments.episode import make_engine, run_episode
+        from simulation_core.registry import AlgorithmRegistry
+        cond = Condition("duvarsiz_ruzgarsiz", 500, 2, 3, "coklu", "yok")
+        eng = make_engine(cond)
+        alg = AlgorithmRegistry().create("greedy_distance")
+        visits = []
+        orig = eng._advance_uavs
+
+        def spy(t, cfg):
+            before = [g.visit_count for g in eng.goals]
+            orig(t, cfg)
+            for g, b in zip(eng.goals, before):
+                if g.visit_count > b:
+                    visits.append((g.goal_no, t, g.visit_count))
+
+        eng._advance_uavs = spy
+        res = run_episode(eng, alg, build_world("bench", 0), cond)
+        self.assertEqual(res.row["end"], "all_goals_visited")
+        self.assertEqual(res.row["visited"], REVISIT_VISITS * 3)
+        self.assertEqual(res.row["coverage"], 1.0)
+        for gno in (1, 2, 3):
+            times = [t for g, t, _ in visits if g == gno]
+            self.assertEqual(len(times), REVISIT_VISITS)
+            self.assertTrue(all(b - a >= REVISIT_COOLDOWN for a, b in zip(times, times[1:])))
+        # deterministik
+        res2 = run_episode(eng, alg, build_world("bench", 0), cond)
+        self.assertEqual(res.row["steps"], res2.row["steps"])
+
+    def test_ground_disconnect_detected(self):
+        from experiments.episode import make_engine, run_episode
+        from simulation_core.registry import AlgorithmRegistry
+        # Greedy baglantiyi korumaz: ground'dan uzaklasinca kopma ground ile olmali.
+        cond = Condition("duvarsiz_ruzgarsiz", 50, 2, 20, "tek", "var")
+        alg = AlgorithmRegistry().create("greedy_distance")
+        n_ground = 0
+        for k in range(10):
+            r = run_episode(make_engine(cond), alg, build_world("bench", k), cond).row
+            if r["end"] == "network_disconnected":
+                n_ground += int(0 in (r["disc_drone_a"], r["disc_drone_b"]))
+        self.assertGreater(n_ground, 0)
 
 
 class WallFollowResetTests(unittest.TestCase):
@@ -125,3 +203,65 @@ class WallFollowResetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TimeoutTests(unittest.TestCase):
+    """Bolume ozgu adil zaman siniri (D22) ve egitim butcesi kesmesi (D23)."""
+
+    def test_reference_simple_cases(self):
+        from experiments.timeout import reference_steps
+        self.assertEqual(reference_steps((0, 0), [(50, 0)]), 10)
+        self.assertEqual(reference_steps((0, 0), [(50, 0), (100, 0)]), 20)
+        # coklu: 2 hedef, 2 ziyaret, bekleme 100 -> geri donup beklemek gerekir
+        self.assertEqual(reference_steps((0, 0), [(50, 0)], visits=2, cooldown=100), 110)
+
+    def test_limit_depends_only_on_task(self):
+        from experiments.timeout import KAPPA, MARGIN, episode_limit
+        w = build_world("bench", 4)
+        base = Condition("duvarsiz_ruzgarsiz", 200, 5, 20)
+        lim, ref = episode_limit(w, base)
+        self.assertEqual(lim, math.ceil(KAPPA * ref) + MARGIN)
+        # duvar/ruzgar siniri degistirmez (ortam zorlugu sonucta gorunur)
+        self.assertEqual(episode_limit(w, Condition("duvarli_ruzgarli", 200, 5, 20))[0], lim)
+        # daha cok hedef / coklu ziyaret -> daha uzun sinir
+        self.assertGreater(episode_limit(w, Condition("duvarsiz_ruzgarsiz", 200, 5, 100))[0], lim)
+        self.assertGreater(episode_limit(w, Condition("duvarsiz_ruzgarsiz", 200, 5, 20, "coklu"))[0], lim)
+        self.assertLess(episode_limit(w, Condition("duvarsiz_ruzgarsiz", 200, 5, 1))[0], lim)
+
+    def test_same_limit_for_every_algorithm(self):
+        from experiments.episode import make_engine, run_episode
+        from simulation_core.registry import AlgorithmRegistry
+        cond = Condition("duvarli_ruzgarli", 100, 3, 10, "coklu", "var")
+        w = build_world("bench", 1)
+        lims = {run_episode(make_engine(cond), AlgorithmRegistry().create(a), w, cond).row["max_steps"]
+                for a in ("greedy_distance", "connectivity_current")}
+        self.assertEqual(len(lims), 1)
+
+    def test_disconnect_never_cheaper_than_waiting(self):
+        from algorithms.reinforcementagent import AgentConfig, team_reward
+        cfg = AgentConfig()
+        for left in (0, 10, 500, 20000):
+            for remaining in (0, 1, 50):
+                disc = team_reward(cfg, 0, remaining, True, False, steps_left=left).sum()
+                wait = -cfg.step_cost * (left + 1)        # zaman asimina kadar bekle, ziyaret yok
+                self.assertLess(disc, wait)
+
+    def test_budget_cut_exact_and_bootstrapped(self):
+        from algorithms.model import DroneDQNAlgorithm
+        from algorithms.reinforcementagent import AgentConfig
+        from experiments.episode import make_engine, run_episode
+        cond = Condition("duvarsiz_ruzgarsiz", 500, 3, 40, "coklu", "yok")
+        alg = DroneDQNAlgorithm(cfg=AgentConfig(hidden=32, head_hidden=32, set_hidden=16), epsilon=0.0, seed=0)
+
+        class Rec:
+            def __init__(self): self.t = []
+            def decision(self, r): pass
+            def transition(self, r): self.t.append(r)
+        rec = Rec()
+        alg.recorder = rec
+        row = run_episode(make_engine(cond), alg, build_world("bench", 2), cond, cut_at=37).row
+        self.assertEqual(row["end"], "budget_cut")
+        self.assertEqual(row["steps"], 37)
+        self.assertEqual(row["cut"], 1)
+        self.assertTrue(rec.t and all(not t["done"] for t in rec.t))      # kesme terminal degil
+        self.assertEqual(row["success"] + row["disconnect"] + row["timeout"] + row["cut"], 1)

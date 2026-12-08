@@ -80,6 +80,8 @@ class SimulationEngine:
         self.wall_hits: Dict[int, int] = {}
         self.wall_stalls: Dict[int, int] = {}
         self.last_plan_changes: set = set()
+        # Adim sayaci (config.clock == "step" iken simulasyon zamani budur).
+        self.sim_step = 0
 
     @property
     def goals(self) -> List[Goal]:
@@ -287,6 +289,9 @@ class SimulationEngine:
         self._wall_follow = {}
         self.wall_hits = {}
         self.wall_stalls = {}
+        self.sim_step = 0
+        for goal in self.environment.goals:
+            goal.visit_count = 0
         self.simulation_running = True
         self.start_time = time.time()
         self.algorithm.reset()
@@ -300,14 +305,16 @@ class SimulationEngine:
 
         config = self.get_runtime_config()
         self._apply_runtime_config(config)
-        current_time = time.time()
+        step_clock = config.clock == "step"
+        current_time = float(self.sim_step) if step_clock else time.time()
+        self.sim_step += 1
 
         if config.target_eval_mode == "revisit" and self.start_time is not None:
-            elapsed = current_time - self.start_time
-            if elapsed >= config.simulation_time:
+            # Adim saatinde bolum suresini cagiran taraf (deney kosucusu) belirler.
+            if not step_clock and current_time - self.start_time >= config.simulation_time:
                 self.stop_simulation()
                 return "time_elapsed"
-            self.environment.update_goal_states(current_time, config.threshold1)
+            self._update_goal_states(current_time, config)
 
         context = self._build_context(current_time, config)
         plan = self.algorithm.build_plan(context)
@@ -327,8 +334,25 @@ class SimulationEngine:
         ):
             self.stop_simulation()
             return "all_goals_visited"
+        if (
+            config.target_eval_mode == "revisit"
+            and config.revisit_visits > 0
+            and self.environment.goals
+            and all(g.visit_count >= config.revisit_visits for g in self.environment.goals)
+        ):
+            self.stop_simulation()
+            return "all_goals_visited"
 
         return None
+
+    def _update_goal_states(self, current_time: float, config: SimulationConfig) -> None:
+        """revisit: bekleme suresi (threshold1) dolan hedef yeniden serbest olur;
+        gereken ziyaret sayisina ulasan hedef kalici olarak Visited kalir."""
+        limit = config.revisit_visits
+        for goal in self.environment.goals:
+            if limit > 0 and goal.visit_count >= limit:
+                continue
+            goal.update_state(current_time, config.threshold1)
 
     def to_dict(self) -> Dict[str, object]:
         return self.environment.to_dict()
@@ -370,6 +394,7 @@ class SimulationEngine:
                 position=Position.from_vector(goal.pos),
                 state=goal.state,
                 last_visited_time=goal.last_visited_time,
+                visit_count=goal.visit_count,
             )
             for goal in self.environment.goals
         )
@@ -484,7 +509,12 @@ class SimulationEngine:
             try:
                 if uav.state in {"Leader", "Ground_Leader"} and uav.target is not None:
                     if allowed(uav.target.pos):
+                        goal = uav.target
                         self._step(uav, uav.target.pos, uav.move_to_target)
+                        if uav.target is None and goal.state == "Visited":
+                            # ziyaret: zaman damgasi motorun saatiyle (wall/step)
+                            goal.last_visited_time = current_time
+                            goal.visit_count += 1
                 elif uav.state == "Relay" and hasattr(uav, "target_position"):
                     if allowed(uav.target_position):
                         self._step(

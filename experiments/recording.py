@@ -22,7 +22,8 @@ import numpy as np
 
 from experiments.storage import ensure_dir, write_parquet
 
-SNAP_FIELDS = ("pos", "motion", "role", "target", "leader", "relay", "t_role", "t_switch", "goal_state", "step")
+SNAP_FIELDS = ("pos", "motion", "role", "target", "leader", "relay", "t_role", "t_switch", "goal_state",
+               "goal_need", "goal_cool", "step")
 
 
 def trajectory_selected(iteration: int, cond_key: str, episode: int, rate: float) -> bool:

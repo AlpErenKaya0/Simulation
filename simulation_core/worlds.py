@@ -18,6 +18,13 @@ disina ya da duvara dusen konumda ayni listedeki bir sonraki cekilis denenir
 (deterministik). Drone i yalnizca 0..i-1'e bagli oldugu icin on ek ozelligi
 korunur ve her on ek bagli bir agdir.
 
+Ground (karar D19): yer istasyonu suru merkezindedir. Hedefler ground'dan
+R = GROUND_REACH x drone x esik mesafede olmalidir. Hedef i icin: temel hedef
+i bu diskin icindeyse AYNEN kullanilir (ground'suz kosulla ortak); degilse
+hedef i'ye ait sirali cekilislerden (disk icinde alan-uniform) uygun olan ilki
+alinir. Yerlesim yalnizca (drone, esik) ve onceki hedeflere baglidir; hedef on
+eki korunur.
+
 Egitim ("train") ve benchmark ("bench") dunyalari ayri tohum uzaylarindan
 gelir (SHA-256 turetimi), birbirleriyle kesismez.
 """
@@ -47,6 +54,8 @@ FIRST_UAV_FACTOR = (0.0, 0.3)
 UAV_LINK_FACTOR = (0.3, 0.9)
 UAV_MIN_SEP = 8.0
 DRAWS_PER_UAV = 64
+DRAWS_PER_GOAL = 64
+GROUND_REACH = 0.8        # experiments.conditions.GROUND_REACH ile ayni (testte denetlenir)
 SPLITS = ("train", "bench")
 
 WALL_CONFIG = WallConfig(
@@ -89,22 +98,104 @@ class WorldSpec:
     goals: Tuple[Point, ...]
     # drone i icin cekilisler: (ebeveyn secici u in [0,1), aci, uzaklik carpani)
     uav_draws: Tuple[Tuple[Tuple[float, float, float], ...], ...]
-    _layouts: Dict[float, Tuple[Point, ...]] = field(default_factory=dict, compare=False, repr=False)
+    # ground modunda hedef i icin cekilisler: (u in [0.01,1), aci); r = R*sqrt(u)
+    goal_draws: Tuple[Tuple[Tuple[float, float], ...], ...] = ()
+    _layouts: Dict = field(default_factory=dict, compare=False, repr=False)
 
     # ------------------------------------------------------------------ #
     @property
     def fingerprint(self) -> str:
         """Dunyanin esikten bagimsiz tum icerigi (SHA-256, ilk 16 hex)."""
-        return _hash({
-            "c": self.center,
-            "w": [(w.x1, w.y1, w.x2, w.y2) for w in self.walls],
-            "z": [(z.x, z.y, z.radius) for z in self.zones],
-            "g": self.goals,
-            "d": self.uav_draws,
-        })
+        fp = self._layouts.get("fp")
+        if fp is None:
+            fp = _hash({
+                "c": self.center,
+                "w": [(w.x1, w.y1, w.x2, w.y2) for w in self.walls],
+                "z": [(z.x, z.y, z.radius) for z in self.zones],
+                "g": self.goals,
+                "d": self.uav_draws,
+                "gd": self.goal_draws,
+            })
+            self._layouts["fp"] = fp
+        return fp
 
     def layout_fingerprint(self, thr: float) -> str:
         return _hash({"w": self.fingerprint, "thr": float(thr), "u": self.uav_layout(thr)})
+
+    def goal_fingerprint(self, uavs: int, thr: float, ground: bool) -> str:
+        """Kosulda kullanilan hedef yerlesiminin (MAX_GOALS, on ek) ozeti."""
+        return _hash({"w": self.fingerprint, "g": self.goal_layout(uavs, thr, ground)})
+
+    def ground_reach(self, uavs: int, thr: float) -> float:
+        return GROUND_REACH * float(uavs) * float(thr)
+
+    def goal_layout(self, uavs: int, thr: float, ground: bool) -> Tuple[Point, ...]:
+        """Kosulun MAX_GOALS hedefi. Ground yoksa temel hedefler; varsa D19."""
+        if not ground:
+            return self.goals
+        key = ("g", int(uavs), float(thr))
+        cached = self._layouts.get(key)
+        if cached is not None:
+            return cached
+        R = self.ground_reach(uavs, thr)
+        cx, cy = self.center
+        # disk tum haritayi kapsiyorsa cekilisler harita kosesine kadar olceklenir
+        r_max = max(math.hypot(x - cx, y - cy) for x in (BORDER, CANVAS_W - BORDER)
+                    for y in (BORDER, CANVAS_H - BORDER))
+        r_eff = min(R, r_max)
+        sep = MIN_GOAL_SEP * min(1.0, r_eff / 400.0)
+        min_c = min(GOAL_CENTER_SEP, 0.1 * r_eff)
+        placed: List[Point] = []
+
+        def ok(x: float, y: float, check_sep: bool = True) -> bool:
+            return (
+                _inside(x, y)
+                and self.wall_free(x, y)
+                and math.hypot(x - cx, y - cy) <= R + 1e-9
+                and math.hypot(x - cx, y - cy) >= min_c
+                and (not check_sep or all(math.hypot(x - px, y - py) >= sep for px, py in placed))
+            )
+
+        for i in range(MAX_GOALS):
+            bx, by = self.goals[i]
+            point: Optional[Point] = (bx, by) if ok(bx, by) else None
+            if point is None:
+                for check_sep in (True, False):
+                    for u, ang in self.goal_draws[i]:
+                        r = r_eff * math.sqrt(u)
+                        x = round(cx + r * math.cos(ang), 3)
+                        y = round(cy + r * math.sin(ang), 3)
+                        if ok(x, y, check_sep):
+                            point = (x, y)
+                            break
+                    if point is not None:
+                        break
+            if point is None:
+                point = self._goal_fallback(i, R, r_eff)
+            placed.append(point)
+        layout = tuple(placed)
+        self._layouts[key] = layout
+        return layout
+
+    def _goal_fallback(self, i: int, R: float, r_eff: float) -> Point:
+        """Cekilislerin hicbiri uygun degilse: deterministik halka taramasi
+        (duvar mesafesi en buyuk aday)."""
+        cx, cy = self.center
+        best, best_d = None, -1.0
+        for rf in (0.9, 0.7, 0.5, 0.3):
+            for k in range(72):
+                ang = 2.0 * math.pi * (k + 0.5 * i) / 72.0
+                x = round(cx + rf * r_eff * math.cos(ang), 3)
+                y = round(cy + rf * r_eff * math.sin(ang), 3)
+                if not _inside(x, y) or math.hypot(x - cx, y - cy) > R:
+                    continue
+                d = min((point_segment_distance((x, y), (w.x1, w.y1), (w.x2, w.y2)) for w in self.walls),
+                        default=1e9)
+                if d > best_d:
+                    best, best_d = (x, y), d
+        if best is None:
+            raise RuntimeError(f"Dunya {self.split}/{self.index}: ground hedefi {i + 1} yerlestirilemedi")
+        return best
 
     def wall_free(self, x: float, y: float) -> bool:
         clear = WALL_CONFIG.clearance
@@ -174,6 +265,7 @@ def build_world(split: str, index: int, master_seed: int = 2026) -> WorldSpec:
     r_zone = random.Random(f"{seed}|zones")
     r_uav = random.Random(f"{seed}|uavs")
     r_goal = random.Random(f"{seed}|goals")
+    r_ggoal = random.Random(f"{seed}|ground_goals")
 
     center = (
         float(round(r_center.uniform(0.25 * CANVAS_W, 0.75 * CANVAS_W))),
@@ -213,25 +305,32 @@ def build_world(split: str, index: int, master_seed: int = 2026) -> WorldSpec:
         if not placed:
             sep *= 0.8  # yalnizca sonraki hedefleri etkiler; on ekler korunur
 
+    goal_draws = tuple(
+        tuple((r_ggoal.uniform(0.01, 1.0), r_ggoal.uniform(0.0, 2.0 * math.pi)) for _ in range(DRAWS_PER_GOAL))
+        for _ in range(MAX_GOALS)
+    )
+
     return WorldSpec(
         split=split, index=int(index), master_seed=int(master_seed), seed=seed,
         center=center, walls=walls, zones=zones, goals=tuple(goals),
-        uav_draws=tuple(draws),
+        uav_draws=tuple(draws), goal_draws=goal_draws,
     )
 
 
 def load_into_engine(engine, world: WorldSpec, *, uavs: int, goals: int, thr: float,
-                     walls: bool, zones: bool) -> None:
-    """Dunyanin kosula dusen on ekini motora yukler (yer istasyonu yok)."""
+                     walls: bool, zones: bool, ground: bool = False) -> None:
+    """Dunyanin kosula dusen on ekini motora yukler (ground istenirse merkezde)."""
     if not (1 <= uavs <= MAX_UAVS and 1 <= goals <= MAX_GOALS):
         raise ValueError("drone/hedef sayisi dunya sinirlari disinda")
     engine.stop_simulation()
     env = engine.environment
     env.reset()
     engine.comm_thr = float(thr)
+    if ground:
+        engine.generate_ground(world.center[0], world.center[1])
     for x, y in world.uav_layout(thr)[:uavs]:
         engine.add_uav(x, y)
-    for x, y in world.goals[:goals]:
+    for x, y in world.goal_layout(uavs, thr, ground)[:goals]:
         engine.add_goal(x, y)
     engine.set_wall_config(WALL_CONFIG if walls else None)
     engine.set_slow_zone_config(ZONE_CONFIG if zones else None)

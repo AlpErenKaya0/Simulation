@@ -28,6 +28,7 @@ class GoalView:
     position: Position
     state: str
     last_visited_time: Optional[float]
+    visit_count: int = 0
 
 
 @dataclass(frozen=True)

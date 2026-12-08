@@ -6,7 +6,11 @@ Paylasilan (parameter sharing) DQN ajani — mimari v2 (bkz. docs/MIMARI_V2.md).
 - Odul ayristirmasi (D7, D8): ag her odul bileseni icin ayri Q basi uretir
   (ziyaret, basari, kopma, adim, degisim). Toplam Q = baslarin toplami; eylem
   toplam Q ile secilir; her bas kendi bileseninin hedefiyle egitilir.
-- Ag MLP'dir (D9); derinlik/genislik AgentConfig'ten gelir.
+- Ag MLP'dir (D9); derinlik/genislik AgentConfig'ten gelir. Tum hedefler ve
+  tum drone'lar ayri ayri gorulur (D20): her hedef/drone ortak bir MLP'den
+  (phi) gecer, ortalama ve maksimum ile havuzlanir (Deep Sets; attention yok).
+- Ground varsa ag grafinin bir dugumudur (D19); coklu ziyarette hedef basina
+  kalan ziyaret ve bekleme suresi gozleme girer (D18).
 - Davranis kurali yok. Yalnizca yapisal gecerlilik maskesi var: Visited /
   baskasina atanmis hedefe atama yok, kendine lider olma yok, takip dongusu yok,
   motorun plan uygulama sirasiyla celisen atama yok.
@@ -34,7 +38,7 @@ import torch.nn.functional as F
 # Yapilandirma                                                           #
 # ====================================================================== #
 
-OBSERVATION_VERSION = 9
+OBSERVATION_VERSION = 10
 
 ROLES = ("Free", "Leader", "Slave", "Relay")
 ROLE_INDEX = {r: i for i, r in enumerate(ROLES)}
@@ -55,18 +59,24 @@ DIST_CLIP = 10.0          # esik biriminde mesafe kirpma
 TIME_CAP = 200.0          # rolde/kararda gecen adim kirpma
 MAX_UAVS_NORM = 20.0
 MAX_GOALS_NORM = 100.0
+MAX_VISITS_NORM = 300.0   # en fazla hedef x en fazla ziyaret
+COOLDOWN_NORM = 200.0
 THR_NORM = 500.0
 MARGIN_ALARM_RATIO = 0.9
 GOAL_RINGS_PX = (150.0, 400.0)   # hedef histogrami halkalari (piksel)
 SECTORS = 8
 GOAL_DENSITY_RADIUS = 150.0
-MAX_EPISODE_STEPS = 4_000
+MAX_EPISODE_STEPS = 12_000   # D22: experiments.training.DEFAULT_MAX_STEPS ile ayni
+GROUND_REACH_F = 0.8     # experiments.conditions.GROUND_REACH
+GOAL_SET_DIM = 11
+UAV_SET_DIM = 15
 
 
 @dataclass(frozen=True)
 class AgentConfig:
-    # Ag (D9)
+    # Ag (D9): gozlem yolu `hidden`, aday/puanlama yolu `head_hidden` genisliginde
     hidden: int = 256
+    head_hidden: int = 128
     enc_layers: int = 2
     head_layers: int = 2
     # Ogrenme
@@ -85,19 +95,22 @@ class AgentConfig:
     # Karar ve kesif
     keep_chunk: int = 10          # "keep" gecisleri en fazla bu kadar adimda bir kapanir
     explore_keep_prob: float = 0.95
+    # Kume kodlayicilari (D20): tum hedefler / tum drone'lar
+    set_hidden: int = 128
+    set_layers: int = 2
     # Gozlem / aday
     k_uavs: int = 6
     k_goals: int = 8
-    max_goal_candidates: int = 24
+    max_goal_candidates: int = 0      # 0 = tum serbest hedefler aday (D20)
     obs_version: int = OBSERVATION_VERSION
 
     @property
     def obs_dim(self) -> int:
-        return 10 + 13 + 4 + 2 + self.k_uavs * 14 + self.k_goals * 8 + SECTORS * 3 + SECTORS * 2
+        return 14 + 13 + 4 + 2 + 5 + self.k_uavs * 14 + self.k_goals * 10 + SECTORS * 3 + SECTORS * 2
 
     @property
     def cand_dim(self) -> int:
-        return 24
+        return 32
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -113,17 +126,21 @@ class AgentConfig:
 # ====================================================================== #
 
 def team_reward(cfg: AgentConfig, new_visits: int, remaining: int,
-                disconnected: bool, success: bool) -> np.ndarray:
-    """Bir adimin TAKIM odul bilesenleri (degisim bileseni drone basina ayri)."""
+                disconnected: bool, success: bool, steps_left: int = 0) -> np.ndarray:
+    """Bir adimin TAKIM odul bilesenleri (degisim bileseni drone basina ayri).
+
+    Kopma cezasi = taban + kalan ziyaretlerin odulu + basari odulu + KALAN
+    SURENIN adim cezasi (steps_left = bolum siniri - simdiki adim). Boylece
+    kopmak, zaman asimina kadar beklemekten HICBIR durumda daha ucuz degildir
+    (erken kopma adim cezasindan kacis yolu olamaz)."""
     if new_visits < 0 or remaining < 0:
         raise ValueError("new_visits ve remaining negatif olamaz.")
     r = np.zeros(N_COMP, dtype=np.float64)
     r[C_STEP] = -cfg.step_cost
     r[C_VISIT] = cfg.reward_visit * new_visits
     if disconnected:
-        # Kalan potansiyel oduldan buyuk olmali; yoksa erken kopma, gelecekteki
-        # adim maliyetinden kacmanin yolu olur.
-        r[C_DISCONNECT] = -(cfg.disconnect_base + cfg.reward_visit * remaining + cfg.reward_success)
+        r[C_DISCONNECT] = -(cfg.disconnect_base + cfg.reward_visit * remaining + cfg.reward_success
+                            + cfg.step_cost * max(0, int(steps_left)))
     elif success:
         r[C_SUCCESS] = cfg.reward_success
     return r
@@ -241,6 +258,18 @@ class Snapshot:
     speed: float
     step: int
     max_steps: int
+    goal_need: Optional[np.ndarray] = None   # (M,) kalan ziyaret; None -> Visited degilse 1
+    goal_cool: Optional[np.ndarray] = None   # (M,) yeniden serbest olmaya kalan adim
+    ground: Optional[np.ndarray] = None      # (2,) yer istasyonu; None -> yok
+    visits_required: int = 1
+    cooldown: int = 0
+
+    def __post_init__(self) -> None:
+        m = self.goal_pos.shape[0]
+        if self.goal_need is None:
+            self.goal_need = (np.asarray(self.goal_state) != 2).astype(np.int64)
+        if self.goal_cool is None:
+            self.goal_cool = np.zeros(m)
 
     @property
     def n(self) -> int:
@@ -259,11 +288,15 @@ class Snapshot:
             "t_role": np.minimum(self.t_role, 32000).astype(np.int16),
             "t_switch": np.minimum(self.t_switch, 32000).astype(np.int16),
             "goal_state": self.goal_state.astype(np.int8),
+            "goal_need": np.asarray(self.goal_need).astype(np.int8),
+            "goal_cool": np.minimum(np.asarray(self.goal_cool), 32000).astype(np.int16),
             "step": np.int32(self.step),
         }
 
     @classmethod
-    def unpack(cls, d: Dict, goal_pos: np.ndarray, thr: float, speed: float, max_steps: int) -> "Snapshot":
+    def unpack(cls, d: Dict, goal_pos: np.ndarray, thr: float, speed: float, max_steps: int,
+               ground: Optional[np.ndarray] = None, visits_required: int = 1,
+               cooldown: int = 0) -> "Snapshot":
         return cls(
             pos=np.asarray(d["pos"], np.float64), motion=np.asarray(d["motion"], np.float64),
             role=np.asarray(d["role"], np.int64), target=np.asarray(d["target"], np.int64),
@@ -272,6 +305,9 @@ class Snapshot:
             goal_state=np.asarray(d["goal_state"], np.int64),
             goal_pos=np.asarray(goal_pos, np.float64),
             thr=float(thr), speed=float(speed), step=int(d["step"]), max_steps=int(max_steps),
+            goal_need=np.asarray(d["goal_need"], np.int64), goal_cool=np.asarray(d["goal_cool"], np.float64),
+            ground=None if ground is None else np.asarray(ground, np.float64).reshape(2),
+            visits_required=int(visits_required), cooldown=int(cooldown),
         )
 
 
@@ -292,26 +328,45 @@ def _rel_block(origin: np.ndarray, point: np.ndarray, valid: np.ndarray, thr: fl
 # ====================================================================== #
 
 class Features:
-    """Bir Snapshot icin gozlem ve adaylar. Ortak hesaplar bir kez yapilir."""
+    """Bir Snapshot icin gozlem, kumeler ve adaylar. Ortak hesaplar bir kez yapilir.
+
+    Ag dugumleri: drone'lar (0..N-1) ve ground varsa N. Baglanti (darbogaz,
+    eklem noktalari) bu dugumler uzerinden hesaplanir."""
 
     def __init__(self, snap: Snapshot, cfg: AgentConfig) -> None:
         self.s = snap
         self.cfg = cfg
         n, m, thr = snap.n, snap.m, max(snap.thr, 1e-6)
         self.thr = thr
-        self.dist_uu = pairwise_distances(snap.pos)
-        b, a, c = bottleneck_edge(self.dist_uu)
+        self.has_ground = snap.ground is not None
+        self.nodes = np.vstack([snap.pos, snap.ground[None, :]]) if self.has_ground else snap.pos
+        self.dist_nn = pairwise_distances(self.nodes)
+        self.dist_uu = self.dist_nn[:n, :n]
+        b, a, c = bottleneck_edge(self.dist_nn)
         self.ratio = b / thr
         self.bott_nodes = {a, c}
-        adj = (self.dist_uu <= thr) & ~np.eye(n, dtype=bool)
+        nn_ = self.nodes.shape[0]
+        adj = (self.dist_nn <= thr) & ~np.eye(nn_, dtype=bool)
         connected = self.ratio <= 1.0
-        self.articulation = articulation_points(adj) if (connected and n > 2) else np.zeros(n, bool)
+        art = articulation_points(adj) if (connected and nn_ > 2) else np.zeros(nn_, bool)
+        self.articulation = art[:n]
+        self.reach = GROUND_REACH_F * n * thr
+        self.d_ground = (np.hypot(*(snap.pos - snap.ground[None, :]).T) if self.has_ground
+                         else np.zeros(n))
 
         gp = snap.goal_pos
-        self.unvisited = snap.goal_state != 2
-        self.free_goal = snap.goal_state == 0
+        self.K = max(int(snap.visits_required), 1)
+        self.C = max(int(snap.cooldown), 1)
+        self.need = np.asarray(snap.goal_need, dtype=np.int64)
+        self.cool = np.asarray(snap.goal_cool, dtype=np.float64)
+        self.pending = self.need > 0                       # hala ziyaret gerektiren
+        self.unvisited = self.pending                      # (geri uyum)
+        self.free_goal = (snap.goal_state == 0) & self.pending
         dgu = gp[:, None, :] - snap.pos[None, :, :]
         self.dist_gu = np.sqrt((dgu ** 2).sum(-1)) if m else np.zeros((0, n))   # (M,N)
+        self.dist_gn = (np.hstack([self.dist_gu, np.hypot(*(gp - snap.ground[None, :]).T)[:, None]])
+                        if (self.has_ground and m) else self.dist_gu)          # (M, dugum)
+        self.g_ground = self.dist_gn[:, n] if (self.has_ground and m) else np.zeros(m)
         # her hedefe en yakin iki drone (bir drone haric en yakin icin)
         if n >= 2 and m:
             order = np.argsort(self.dist_gu, axis=1)
@@ -322,11 +377,11 @@ class Features:
             self.g_near1 = np.zeros(m, int)
             self.g_d1 = self.dist_gu[:, 0]
             self.g_d2 = np.full(m, np.inf)
-        # hedef-hedef: en yakin diger ziyaret edilmemis hedef, yogunluk
+        # hedef-hedef: en yakin diger bekleyen hedef, yogunluk
         if m:
             dgg = pairwise_distances(gp)
             np.fill_diagonal(dgg, np.inf)
-            masked = np.where(self.unvisited[None, :], dgg, np.inf)
+            masked = np.where(self.pending[None, :], dgg, np.inf)
             self.g_nearest_other = masked.min(axis=1)
             self.g_density = (masked < GOAL_DENSITY_RADIUS).sum(axis=1)
         # takip zinciri: anc[v, x] = x, v'nin (kendisi dahil) lider zincirinde mi
@@ -338,9 +393,9 @@ class Features:
                 x = int(snap.leader[x]) if snap.role[x] in (SLAVE, RELAY) else -1
                 seen += 1
         self.anc = anc
-        self.followers = np.array([
-            int(((snap.role == SLAVE) | (snap.role == RELAY))[snap.leader == v].sum()) for v in range(n)
-        ]) if n else np.zeros(0, int)
+        follows = (snap.role == SLAVE) | (snap.role == RELAY)
+        self.follower_of = np.where(follows, snap.leader, -1)
+        self.followers = np.array([int((self.follower_of == v).sum()) for v in range(n)]) if n else np.zeros(0, int)
         self.cur_point, self.cur_valid = self._current_points()
 
     # ------------------------------------------------------------------ #
@@ -362,19 +417,28 @@ class Features:
                     pt[i], ok[i] = s.pos[s.leader[i]], True
         return pt, ok
 
+    def _goal_flags(self, g: np.ndarray) -> np.ndarray:
+        """(..., 5): serbest, atanmis, bekliyor (cooldown), kalan ziyaret/K, kalan bekleme/C."""
+        st = self.s.goal_state[g]
+        return np.stack([
+            (st == 0).astype(float), (st == 1).astype(float),
+            ((st == 2) & self.pending[g]).astype(float),
+            self.need[g] / self.K, np.minimum(self.cool[g] / self.C, 1.0),
+        ], axis=-1)
+
     # ------------------------------------------------------------------ #
     def observations(self, drones: Optional[Sequence[int]] = None) -> np.ndarray:
         s, cfg, thr = self.s, self.cfg, self.thr
         n, m = s.n, s.m
         drones = np.arange(n) if drones is None else np.asarray(drones, dtype=int)
         k = drones.shape[0]
-        remaining = int(self.unvisited.sum())
-        visited = m - remaining
+        remaining = int(self.need.sum())
+        needed = self.K * m
 
         glob = np.array([
-            visited / m if m else 1.0,
-            remaining / MAX_GOALS_NORM,
-            math.log1p(remaining) / math.log1p(MAX_GOALS_NORM),
+            (needed - remaining) / needed if needed else 1.0,
+            remaining / MAX_VISITS_NORM,
+            math.log1p(remaining) / math.log1p(MAX_VISITS_NORM),
             n / MAX_UAVS_NORM,
             thr / THR_NORM,
             math.log(max(thr, 1.0) / 50.0) / math.log(10.0),
@@ -382,6 +446,10 @@ class Features:
             float(self.ratio > MARGIN_ALARM_RATIO),
             s.step / s.max_steps if s.max_steps else 0.0,
             min(s.speed / thr, 1.0),
+            float(s.visits_required > 1),
+            s.visits_required / 3.0,
+            min(s.cooldown / COOLDOWN_NORM, 1.0),
+            float(self.has_ground),
         ])
         out = [np.repeat(glob[None, :], k, axis=0)]
 
@@ -414,6 +482,14 @@ class Features:
         else:
             out.append(np.zeros((k, 2)))
 
+        # ground: goreli konum + ulasim sinirina oran
+        if self.has_ground:
+            gb = _rel_block(me, np.repeat(s.ground[None, :], k, 0), np.ones(k, bool), thr)
+            gr = np.minimum(self.d_ground[drones] / max(self.reach, 1e-6), 2.0)[:, None] / 2.0
+            out.append(np.hstack([gb, gr]))
+        else:
+            out.append(np.zeros((k, 5)))
+
         # en yakin K drone
         KU = cfg.k_uavs
         ublk = np.zeros((k, KU, 14))
@@ -424,35 +500,38 @@ class Features:
                 blk = np.zeros((k, 14))
                 blk[:, 0:4] = _rel_block(me, s.pos[v], np.ones(k, bool), thr)
                 blk[:, 4:8] = np.eye(4)[s.role[v]]
-                blk[:, 8] = (s.leader[v] == drones) & np.isin(s.role[v], (SLAVE, RELAY))
-                blk[:, 9] = (s.leader[drones] == v) & np.isin(s.role[drones], (SLAVE, RELAY))
+                blk[:, 8] = self.follower_of[v] == drones
+                blk[:, 9] = self.follower_of[drones] == v
                 blk[:, 10:14] = _rel_block(me, self.cur_point[v], self.cur_valid[v], thr)
                 ublk[:, col] = blk
         out.append(ublk.reshape(k, -1))
 
-        # en yakin K ziyaret edilmemis hedef
+        # en yakin K bekleyen hedef
         KG = cfg.k_goals
-        gblk = np.zeros((k, KG, 8))
-        if m and remaining:
+        gblk = np.zeros((k, KG, 10))
+        n_pend = int(self.pending.sum())
+        if m and n_pend:
             dg = self.dist_gu[:, drones].T.copy()           # (k,M)
-            dg[:, ~self.unvisited] = np.inf
-            order = np.argsort(dg, axis=1)[:, : min(KG, remaining)]
+            dg[:, ~self.pending] = np.inf
+            order = np.argsort(dg, axis=1)[:, : min(KG, n_pend)]
             for col in range(order.shape[1]):
                 g = order[:, col]
-                blk = np.zeros((k, 8))
+                blk = np.zeros((k, 10))
                 blk[:, 0:4] = _rel_block(me, s.goal_pos[g], np.ones(k, bool), thr)
                 blk[:, 4] = s.goal_state[g] == 1
                 blk[:, 5] = (s.role[drones] == LEADER) & (s.target[drones] == g)
                 other = np.where(self.g_near1[g] == drones, self.g_d2[g], self.g_d1[g])
                 blk[:, 6] = np.minimum(other / thr, DIST_CLIP) / DIST_CLIP
                 blk[:, 7] = self.g_near1[g] == drones
+                blk[:, 8] = self.need[g] / self.K
+                blk[:, 9] = np.minimum(self.cool[g] / self.C, 1.0)
                 gblk[:, col] = blk
         out.append(gblk.reshape(k, -1))
 
-        # kutupsal histogramlar: tum ziyaret edilmemis hedefler ve tum drone'lar
+        # kutupsal histogramlar: tum bekleyen hedefler ve tum drone'lar
         ghist = np.zeros((k, SECTORS * 3))
-        if m and remaining:
-            gi = np.flatnonzero(self.unvisited)
+        if m and n_pend:
+            gi = np.flatnonzero(self.pending)
             dv = s.goal_pos[gi][None, :, :] - me[:, None, :]
             ang = np.arctan2(dv[..., 1], dv[..., 0])
             sec = np.minimum(((ang + np.pi) / (2 * np.pi) * SECTORS).astype(int), SECTORS - 1)
@@ -482,28 +561,84 @@ class Features:
         return obs
 
     # ------------------------------------------------------------------ #
+    def goal_set(self, drones: Optional[Sequence[int]] = None) -> np.ndarray:
+        """TUM bekleyen hedefler, her drone'a gore: (k, P, GOAL_SET_DIM). P = 0 olabilir."""
+        s, thr = self.s, self.thr
+        drones = np.arange(s.n) if drones is None else np.asarray(drones, dtype=int)
+        k = drones.shape[0]
+        gi = np.flatnonzero(self.pending)
+        P = gi.shape[0]
+        out = np.zeros((k, P, GOAL_SET_DIM))
+        if P == 0:
+            return out.astype(np.float32)
+        me = s.pos[drones]
+        dv = s.goal_pos[gi][None, :, :] - me[:, None, :]            # (k,P,2)
+        dist = np.hypot(dv[..., 0], dv[..., 1])
+        out[..., 0] = dv[..., 0] / DIAG
+        out[..., 1] = dv[..., 1] / DIAG
+        out[..., 2] = np.minimum(dist / thr, DIST_CLIP) / DIST_CLIP
+        out[..., 3:8] = self._goal_flags(gi)[None, :, :]
+        out[..., 8] = ((s.role[drones] == LEADER)[:, None] & (s.target[drones][:, None] == gi[None, :]))
+        other = np.where(self.g_near1[gi][None, :] == drones[:, None], self.g_d2[gi][None, :], self.g_d1[gi][None, :])
+        out[..., 9] = np.minimum(other / thr, DIST_CLIP) / DIST_CLIP
+        out[..., 10] = (np.minimum(self.g_ground[gi] / thr, DIST_CLIP) / DIST_CLIP)[None, :] if self.has_ground else 0.0
+        return np.nan_to_num(out).astype(np.float32)
+
+    def uav_set(self, drones: Optional[Sequence[int]] = None) -> np.ndarray:
+        """TUM diger drone'lar, her drone'a gore: (k, N-1, UAV_SET_DIM)."""
+        s, thr = self.s, self.thr
+        n = s.n
+        drones = np.arange(n) if drones is None else np.asarray(drones, dtype=int)
+        k = drones.shape[0]
+        if n < 2:
+            return np.zeros((k, 0, UAV_SET_DIM), np.float32)
+        others = np.array([[v for v in range(n) if v != d] for d in drones], dtype=int)   # (k,N-1)
+        me = s.pos[drones][:, None, :]
+        dv = s.pos[others] - me
+        dist = np.hypot(dv[..., 0], dv[..., 1])
+        out = np.zeros((k, n - 1, UAV_SET_DIM))
+        out[..., 0] = dv[..., 0] / DIAG
+        out[..., 1] = dv[..., 1] / DIAG
+        out[..., 2] = np.minimum(dist / thr, DIST_CLIP) / DIST_CLIP
+        out[..., 3:7] = np.eye(4)[s.role[others]]
+        out[..., 7] = self.follower_of[others] == drones[:, None]
+        out[..., 8] = self.follower_of[drones][:, None] == others
+        cp = self.cur_point[others] - me
+        cd = np.hypot(cp[..., 0], cp[..., 1])
+        valid = self.cur_valid[others]
+        out[..., 9] = valid
+        out[..., 10] = np.where(valid, cp[..., 0] / DIAG, 0.0)
+        out[..., 11] = np.where(valid, cp[..., 1] / DIAG, 0.0)
+        out[..., 12] = np.where(valid, np.minimum(cd / thr, DIST_CLIP) / DIST_CLIP, 0.0)
+        out[..., 13] = self.articulation[others]
+        out[..., 14] = np.isin(others, list(self.bott_nodes))
+        return np.nan_to_num(out).astype(np.float32)
+
+    # ------------------------------------------------------------------ #
     def candidates(self, drones: Optional[Sequence[int]] = None):
         """Adaylar. Doner: owner (R,), kind (R,), ref (R,), feats (R, cand_dim).
-        Her drone'un ilk adayi daima keep'tir."""
-        s, cfg, thr = self.s, self.cfg, self.thr
+        Her drone'un ilk adayi daima keep'tir. Lider adaylari: TUM serbest hedefler
+        (max_goal_candidates > 0 ise en yakin o kadari)."""
+        s, cfg = self.s, self.cfg
         n, m = s.n, s.m
         drones = np.arange(n) if drones is None else np.asarray(drones, dtype=int)
         owner: List[int] = []
         kind: List[int] = []
         ref: List[int] = []
         L = cfg.max_goal_candidates
+        free_idx = np.flatnonzero(self.free_goal)
         for d in drones:
             d = int(d)
             owner.append(d); kind.append(KEEP); ref.append(-1)
             if s.role[d] != FREE:
                 owner.append(d); kind.append(KFREE); ref.append(-1)
-            if m:
-                dg = np.where(self.free_goal, self.dist_gu[:, d], np.inf)
+            if m and free_idx.size:
+                gs = free_idx
                 if s.role[d] == LEADER and 0 <= s.target[d] < m:
-                    dg[s.target[d]] = np.inf
-                cnt = int(np.isfinite(dg).sum())
-                if cnt:
-                    gs = np.argsort(dg)[: min(L, cnt)]
+                    gs = gs[gs != s.target[d]]
+                if L > 0 and gs.size > L:
+                    gs = gs[np.argsort(self.dist_gu[gs, d], kind="stable")[:L]]
+                if gs.size:
                     owner += [d] * len(gs); kind += [KLEADER] * len(gs); ref += gs.tolist()
             for v in range(n):
                 if v == d or self.anc[v, d]:      # kendisi ya da dongu
@@ -519,8 +654,9 @@ class Features:
 
     def candidate_features(self, owner: np.ndarray, kind: np.ndarray, ref: np.ndarray) -> np.ndarray:
         s, thr = self.s, self.thr
+        n = s.n
         R = owner.shape[0]
-        f = np.zeros((R, 24))
+        f = np.zeros((R, 32))
         f[np.arange(R), kind] = 1.0                       # 0..4 tur
         f[:, 5] = kind != KEEP                            # degisim mi
         me = s.pos[owner]
@@ -540,15 +676,31 @@ class Features:
             f[k_lead, 10] = np.minimum(other / thr, DIST_CLIP) / DIST_CLIP
             f[k_lead, 11] = np.minimum(self.g_nearest_other[g] / thr, DIST_CLIP) / DIST_CLIP
             f[k_lead, 12] = np.minimum(self.g_density[g], 10) / 10.0
+            f[k_lead, 24] = self.need[g] / self.K
+            if self.has_ground:
+                f[k_lead, 25] = np.minimum(self.g_ground[g] / thr, DIST_CLIP) / DIST_CLIP
+                f[k_lead, 26] = np.minimum(self.g_ground[g] / max(self.reach, 1e-6), 2.0) / 2.0
+            # hedefte iken ekibim (ben + takipcilerim) disindaki en yakin ag dugumu:
+            # bu mesafe esigi asarsa oraya gitmek agi koparir.
+            nn_ = self.nodes.shape[0]
+            team = np.zeros((o.shape[0], nn_), dtype=bool)
+            team[np.arange(o.shape[0]), o] = True
+            team[:, :n] |= self.follower_of[None, :] == o[:, None]
+            dg = np.where(team, np.inf, self.dist_gn[g])
+            f[k_lead, 27] = np.minimum(dg.min(axis=1) / thr, DIST_CLIP) / DIST_CLIP
         if k_ur.any():
             v = ref[k_ur]
             o = owner[k_ur]
             f[k_ur, 13:17] = np.eye(4)[s.role[v]]
-            f[k_ur, 17] = (s.leader[v] == o) & np.isin(s.role[v], (SLAVE, RELAY))
+            f[k_ur, 17] = self.follower_of[v] == o
             f[k_ur, 18] = np.minimum(self.followers[v], 4) / 4.0
             f[k_ur, 19:23] = _rel_block(me[k_ur], self.cur_point[v], self.cur_valid[v], thr)
         f[k_keep, 23] = np.minimum(s.t_role[owner[k_keep]], TIME_CAP) / TIME_CAP
-        return f.astype(np.float32)
+        f[:, 28] = np.minimum(self.followers[owner], 4) / 4.0
+        f[:, 29] = self.articulation[owner]
+        f[:, 30] = float(self.has_ground)
+        f[:, 31] = float(s.visits_required > 1)
+        return np.nan_to_num(f).astype(np.float32)
 
 
 # ====================================================================== #
@@ -653,25 +805,67 @@ def _mlp(inp: int, hidden: int, layers: int) -> nn.Sequential:
     return nn.Sequential(*mods)
 
 
+class SetEncoder(nn.Module):
+    """Deep Sets: her eleman ayni MLP'den (phi) gecer; maskeli ortalama ve
+    maksimum birlestirilir. Sira ve eleman sayisindan bagimsizdir (D20)."""
+
+    def __init__(self, inp: int, hidden: int, layers: int) -> None:
+        super().__init__()
+        self.phi = _mlp(inp, hidden, layers)
+        self.out_dim = 2 * hidden
+
+    def forward(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """x (B,S,F), mask (B,S) bool -> (B, 2H). Bos kume -> sifir."""
+        if x.shape[1] == 0:
+            return x.new_zeros((x.shape[0], self.out_dim))
+        h = self.phi(x)
+        m = mask.unsqueeze(-1)
+        cnt = m.sum(1).clamp(min=1).to(h.dtype)
+        mean = (h * m).sum(1) / cnt
+        mx = h.masked_fill(~m, float("-inf")).max(1).values
+        mx = torch.where(torch.isfinite(mx), mx, torch.zeros_like(mx))
+        return torch.cat([mean, mx], dim=-1)
+
+
 class DecomposedQNet(nn.Module):
-    """Q_c(gozlem, aday), c = odul bileseni. Toplam Q = sum_c Q_c."""
+    """Q_c(gozlem, hedef kumesi, drone kumesi, aday), c = odul bileseni.
+    Toplam Q = sum_c Q_c.
+
+    Puanlama basinin ilk katmani ayristirilmistir: W[o; c] = W_o o + W_c c.
+    Matematiksel olarak birlestirme (concat) ile aynidir; ama W_o o drone
+    basina BIR KEZ hesaplanir, aday basina yalnizca W_c c eklenir (tum hedefler
+    aday oldugunda maliyet aday sayisiyla dogrusal ve kucuk kalir)."""
 
     def __init__(self, cfg: AgentConfig) -> None:
         super().__init__()
-        self.obs_enc = _mlp(cfg.obs_dim, cfg.hidden, cfg.enc_layers)
-        self.cand_enc = _mlp(cfg.cand_dim, cfg.hidden, cfg.enc_layers)
-        self.head = nn.Sequential(_mlp(2 * cfg.hidden, cfg.hidden, cfg.head_layers),
-                                  nn.Linear(cfg.hidden, N_COMP))
+        H, HH = cfg.hidden, cfg.head_hidden
+        self.goal_enc = SetEncoder(GOAL_SET_DIM, cfg.set_hidden, cfg.set_layers)
+        self.uav_enc = SetEncoder(UAV_SET_DIM, cfg.set_hidden, cfg.set_layers)
+        self.obs_enc = _mlp(cfg.obs_dim + self.goal_enc.out_dim + self.uav_enc.out_dim, H, cfg.enc_layers)
+        self.cand_enc = _mlp(cfg.cand_dim, HH, cfg.enc_layers)
+        self.obs_proj = nn.Linear(H, HH)
+        self.cand_proj = nn.Linear(HH, HH, bias=False)
+        self.head_norm = nn.LayerNorm(HH)
+        rest: List[nn.Module] = []
+        for _ in range(max(0, cfg.head_layers - 1)):
+            rest += [nn.Linear(HH, HH), nn.LayerNorm(HH), nn.ReLU()]
+        self.head = nn.Sequential(*rest, nn.Linear(HH, N_COMP))
 
-    def forward(self, obs: torch.Tensor, cands: torch.Tensor) -> torch.Tensor:
-        """obs (B,O), cands (B,C,F) -> (B,C,N_COMP)."""
-        o = self.obs_enc(obs).unsqueeze(1).expand(-1, cands.shape[1], -1)
-        return self.head(torch.cat([o, self.cand_enc(cands)], dim=-1))
+    def encode(self, obs, gset, gmask, uset, umask) -> torch.Tensor:
+        """Drone basina baglam -> puanlama uzayina izdusum (B, HH)."""
+        h = self.obs_enc(torch.cat([obs, self.goal_enc(gset, gmask), self.uav_enc(uset, umask)], dim=-1))
+        return self.obs_proj(h)
 
-    def forward_flat(self, obs: torch.Tensor, cands: torch.Tensor, owner: torch.Tensor) -> torch.Tensor:
-        """obs (K,O), cands (R,F), owner (R,) satir indeksi -> (R,N_COMP)."""
-        o = self.obs_enc(obs)[owner]
-        return self.head(torch.cat([o, self.cand_enc(cands)], dim=-1))
+    def _score(self, o: torch.Tensor, cands: torch.Tensor) -> torch.Tensor:
+        return self.head(F.relu(self.head_norm(o + self.cand_proj(self.cand_enc(cands)))))
+
+    def forward(self, obs, gset, gmask, uset, umask, cands) -> torch.Tensor:
+        """obs (B,O), gset (B,P,Fg), uset (B,U,Fu), cands (B,C,F) -> (B,C,N_COMP)."""
+        return self._score(self.encode(obs, gset, gmask, uset, umask).unsqueeze(1), cands)
+
+    def forward_flat(self, obs, gset, gmask, uset, umask, cands, owner) -> torch.Tensor:
+        """obs (K,O) ..., cands (R,F), owner (R,) satir indeksi -> (R,N_COMP)."""
+        return self._score(self.encode(obs, gset, gmask, uset, umask)[owner], cands)
 
 
 # ====================================================================== #
@@ -681,12 +875,16 @@ class DecomposedQNet(nn.Module):
 @dataclass
 class Transition:
     obs: np.ndarray            # (O,) float16
+    gset: np.ndarray           # (P,Fg) float16
+    uset: np.ndarray           # (U,Fu) float16
     cands: np.ndarray          # (C,F) float16
     action: int
     reward: np.ndarray         # (N_COMP,) gamma^i ile indirimli toplam
     discount: float            # gamma^k
     done: bool                 # yalnizca gercek terminal (kopma/basari)
     next_obs: Optional[np.ndarray]
+    next_gset: Optional[np.ndarray]
+    next_uset: Optional[np.ndarray]
     next_cands: Optional[np.ndarray]
 
 
@@ -710,31 +908,42 @@ class ReplayBuffer:
         return rng.sample(self.data, n)
 
 
+def _pad(arrs: Sequence[Optional[np.ndarray]], dim: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Degisken uzunluklu (S_i, dim) dizileri -> (B, Smax, dim) ve maske (B, Smax)."""
+    b = len(arrs)
+    smax = max([a.shape[0] for a in arrs if a is not None] + [1])
+    x = np.zeros((b, smax, dim), np.float32)
+    m = np.zeros((b, smax), bool)
+    for i, a in enumerate(arrs):
+        if a is None or a.shape[0] == 0:
+            continue
+        x[i, : a.shape[0]] = a
+        m[i, : a.shape[0]] = True
+    return x, m
+
+
 def collate(batch: Sequence[Transition], cfg: AgentConfig):
     b = len(batch)
-    F_ = cfg.cand_dim
     obs = np.stack([t.obs for t in batch]).astype(np.float32)
-    cmax = max(t.cands.shape[0] for t in batch)
-    cands = np.zeros((b, cmax, F_), np.float32)
-    for i, t in enumerate(batch):
-        cands[i, : t.cands.shape[0]] = t.cands
+    gset, gmask = _pad([t.gset for t in batch], GOAL_SET_DIM)
+    uset, umask = _pad([t.uset for t in batch], UAV_SET_DIM)
+    cands, cmask = _pad([t.cands for t in batch], cfg.cand_dim)
     actions = np.array([t.action for t in batch], np.int64)
     rewards = np.stack([t.reward for t in batch]).astype(np.float32)
     disc = np.array([t.discount for t in batch], np.float32)
-    dones = np.array([float(t.done or t.next_obs is None) for t in batch], np.float32)
-    ncmax = max((t.next_cands.shape[0] if (not t.done and t.next_cands is not None) else 1) for t in batch)
+    live = [not (t.done or t.next_obs is None or t.next_cands is None) for t in batch]
+    dones = np.array([0.0 if l else 1.0 for l in live], np.float32)
     nobs = np.zeros((b, cfg.obs_dim), np.float32)
-    ncands = np.zeros((b, ncmax, F_), np.float32)
-    nmask = np.zeros((b, ncmax), bool)
     for i, t in enumerate(batch):
-        if t.done or t.next_obs is None or t.next_cands is None:
-            nmask[i, 0] = True   # kukla aday; (1 - done) ile sifirlanir
-            continue
-        c = t.next_cands.shape[0]
-        nobs[i] = t.next_obs
-        ncands[i, :c] = t.next_cands
-        nmask[i, :c] = True
-    return tuple(torch.as_tensor(x) for x in (obs, cands, actions, rewards, disc, dones, nobs, ncands, nmask))
+        if live[i]:
+            nobs[i] = t.next_obs
+    ngset, ngmask = _pad([t.next_gset if l else None for t, l in zip(batch, live)], GOAL_SET_DIM)
+    nuset, numask = _pad([t.next_uset if l else None for t, l in zip(batch, live)], UAV_SET_DIM)
+    ncands, nmask = _pad([t.next_cands if l else None for t, l in zip(batch, live)], cfg.cand_dim)
+    nmask[~np.array(live), 0] = True     # kukla aday; (1 - done) ile sifirlanir
+    return tuple(torch.as_tensor(x) for x in (
+        obs, gset, gmask, uset, umask, cands, actions, rewards, disc, dones,
+        nobs, ngset, ngmask, nuset, numask, ncands, nmask))
 
 
 # ====================================================================== #
@@ -758,24 +967,32 @@ class Learner:
         self.last_loss_comp: Optional[np.ndarray] = None
 
     @torch.no_grad()
-    def q_flat(self, obs: np.ndarray, cands: np.ndarray, owner_row: np.ndarray) -> np.ndarray:
-        q = self.online.forward_flat(torch.as_tensor(obs), torch.as_tensor(cands),
-                                     torch.as_tensor(owner_row))
+    def q_flat(self, obs: np.ndarray, gset: np.ndarray, uset: np.ndarray, cands: np.ndarray,
+               owner_row: np.ndarray) -> np.ndarray:
+        """Bir adimdaki tum drone'lar: obs (K,O), gset (K,P,Fg), uset (K,U,Fu) esit boyutlu."""
+        k = obs.shape[0]
+        gmask = np.ones((k, gset.shape[1]), bool)
+        umask = np.ones((k, uset.shape[1]), bool)
+        q = self.online.forward_flat(torch.as_tensor(obs), torch.as_tensor(gset), torch.as_tensor(gmask),
+                                     torch.as_tensor(uset), torch.as_tensor(umask),
+                                     torch.as_tensor(cands), torch.as_tensor(owner_row))
         return q.numpy().astype(np.float64)
 
     def train_batch(self, batch: Sequence[Transition]) -> float:
         cfg = self.cfg
-        obs, cands, actions, rewards, disc, dones, nobs, ncands, nmask = collate(batch, cfg)
-        q = self.online(obs, cands)                                    # (B,C,K)
+        (obs, gset, gmask, uset, umask, cands, actions, rewards, disc, dones,
+         nobs, ngset, ngmask, nuset, numask, ncands, nmask) = collate(batch, cfg)
+        q = self.online(obs, gset, gmask, uset, umask, cands)              # (B,C,K)
         idx = actions.view(-1, 1, 1).expand(-1, 1, N_COMP)
-        q_a = q.gather(1, idx).squeeze(1)                              # (B,K)
+        q_a = q.gather(1, idx).squeeze(1)                                  # (B,K)
         with torch.no_grad():
-            nq_online = self.online(nobs, ncands).sum(-1).masked_fill(~nmask, float("-inf"))
-            a_star = nq_online.argmax(dim=1)                           # toplam Q'ya gore (D8)
-            nq_t = self.target(nobs, ncands)
+            nq_online = self.online(nobs, ngset, ngmask, nuset, numask, ncands).sum(-1)
+            nq_online = nq_online.masked_fill(~nmask, float("-inf"))
+            a_star = nq_online.argmax(dim=1)                               # toplam Q'ya gore (D8)
+            nq_t = self.target(nobs, ngset, ngmask, nuset, numask, ncands)
             nq = nq_t.gather(1, a_star.view(-1, 1, 1).expand(-1, 1, N_COMP)).squeeze(1)
             y = rewards + (disc * (1.0 - dones)).unsqueeze(1) * nq
-        per = F.smooth_l1_loss(q_a, y, reduction="none").mean(0)        # bilesen basina
+        per = F.smooth_l1_loss(q_a, y, reduction="none").mean(0)            # bilesen basina
         loss = per.sum()
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()

@@ -7,7 +7,7 @@ anlarda kayitli kararlari, diger her adimda "keep" uygular.
 
 Kullanim (proje kokunden):
     python tools/replay.py --run runs/ana --iteration 12 \
-        --condition duvarli_ruzgarli/esik_200/drone_05/hedef_010 --episode 3
+        --condition duvarli_ruzgarli/ziyaret_tek/ground_var/esik_200/drone_05/hedef_010 --episode 3
     python tools/replay.py ... --out bolum.npz     # adim adim konum/rol disa aktar
 
 Cikti: kayittaki bolum ozeti ile yeniden oynatmanin karsilastirmasi
@@ -48,14 +48,16 @@ def replay(run: str, iteration: int, folder: str, episode: int, out: str = "") -
         forced.setdefault(int(d["step"]), []).append(
             {"drone": int(d["drone"]), "kind": int(d["kind"]), "ref": int(d["ref"]), "order": int(d["order"])}
         )
-    cond = Condition(rec["env"], int(rec["thr"]), int(rec["uavs"]), int(rec["goals"]))
+    cond = Condition(rec["env"], int(rec["thr"]), int(rec["uavs"]), int(rec["goals"]),
+                     rec.get("visit", "tek"), rec.get("ground", "yok"))
     world = build_world(rec["world_split"], int(rec["world_index"]), int(cfg["master_seed"]))
     if world.fingerprint != rec["world_hash"]:
         raise SystemExit("Dunya parmak izi uyusmuyor: kod surumu farkli olabilir.")
     agent = AgentConfig.from_dict(cfg["agent"])
-    alg = DroneDQNAlgorithm(cfg=agent, training=False, epsilon=0.0, max_episode_steps=int(cfg["max_steps"]))
+    alg = DroneDQNAlgorithm(cfg=agent, training=False, epsilon=0.0)
     alg.forced = forced
-    res = run_episode(make_engine(cond), alg, world, cond, max_steps=int(cfg["max_steps"]),
+    cut = int(rec["steps"]) if rec.get("end") == "budget_cut" else None
+    res = run_episode(make_engine(cond), alg, world, cond, hard_cap=int(cfg["max_steps"]), cut_at=cut,
                       reward_cfg=agent, keep_trajectory=bool(out))
     ok = True
     print(f"Kosul: {cond.label} | dunya {world.split}/{world.index} ({world.fingerprint})")
@@ -76,7 +78,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Bolumu karar kaydindan yeniden oynat")
     ap.add_argument("--run", required=True)
     ap.add_argument("--iteration", type=int, required=True)
-    ap.add_argument("--condition", required=True, help="ornek: duvarli_ruzgarli/esik_200/drone_05/hedef_010")
+    ap.add_argument("--condition", required=True, help="ornek: duvarli_ruzgarli/ziyaret_tek/ground_var/esik_200/drone_05/hedef_010")
     ap.add_argument("--episode", type=int, required=True)
     ap.add_argument("--out", default="")
     a = ap.parse_args()

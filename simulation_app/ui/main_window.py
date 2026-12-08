@@ -11,7 +11,13 @@ import sys
 
 from algorithms.model import DroneDQNAlgorithm
 from algorithms.reinforcementagent import load_checkpoint
-from experiments.conditions import ENV_LABELS, ENVS, GOAL_COUNTS, THRESHOLDS, UAV_COUNTS, Condition
+from experiments.conditions import (
+    ENV_LABELS, ENVS, GOAL_COUNTS, GROUND_LABELS, GROUNDS, THRESHOLDS, UAV_COUNTS, VISIT_LABELS, VISITS,
+    Condition,
+)
+from experiments.episode import sim_config
+from experiments.storage import read_json
+from experiments.timeout import episode_limit
 from simulation_app.domain.vector import Vector
 from simulation_app.hardware.co_drone import CoDroneDependencyError, co_Drone
 from simulation_app.hardware.real_drone_thread import RealDroneThread
@@ -25,7 +31,9 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 TRAIN_TEXT = "Yapay Zeka Eğit (train.py)"
 STOP_TEXT = "Eğitimi Durdur (güvenli)"
 ENV_LABEL_TO_KEY = {v: k for k, v in ENV_LABELS.items()}
-SPLIT_LABELS = {"Eğitim dünyası": "train", "Test (benchmark) dünyası": "bench"}
+SPLIT_LABELS = {"Eğitim": "train", "Test": "bench"}
+VISIT_LABEL_TO_KEY = {v: k for k, v in VISIT_LABELS.items()}
+GROUND_LABEL_TO_KEY = {v: k for k, v in GROUND_LABELS.items()}
 
 
 class MainWindow(tk.Tk):
@@ -369,23 +377,25 @@ class MainWindow(tk.Tk):
             c.set(default)
             return c
 
-        self.env_combo = combo(48, 150, [ENV_LABELS[e] for e in ENVS], ENV_LABELS["duvarli_ruzgarli"], "Ortam", 4)
-        self.thr_combo = combo(242, 55, [str(t) for t in THRESHOLDS], "200", "Eşik", 204)
-        self.uav_combo = combo(348, 45, [str(u) for u in UAV_COUNTS], "5", "Drone", 302)
-        self.goal_combo = combo(445, 50, [str(g) for g in GOAL_COUNTS], "10", "Hedef", 400)
-        self.split_combo = combo(545, 170, list(SPLIT_LABELS), "Test (benchmark) dünyası", "Dünya", 502)
-        tk.Label(self.groupBox9, text="No").place(x=722, y=8)
+        self.env_combo = combo(48, 140, [ENV_LABELS[e] for e in ENVS], ENV_LABELS["duvarli_ruzgarli"], "Ortam", 4)
+        self.visit_combo = combo(194, 100, [VISIT_LABELS[v] for v in VISITS], VISIT_LABELS["tek"], "", 194)
+        self.ground_combo = combo(300, 90, [GROUND_LABELS[g] for g in GROUNDS], GROUND_LABELS["yok"], "", 300)
+        self.thr_combo = combo(432, 52, [str(t) for t in THRESHOLDS], "200", "Eşik", 396)
+        self.uav_combo = combo(532, 42, [str(u) for u in UAV_COUNTS], "5", "Drone", 490)
+        self.goal_combo = combo(624, 48, [str(g) for g in GOAL_COUNTS], "10", "Hedef", 580)
+        self.split_combo = combo(722, 70, list(SPLIT_LABELS), "Test", "Dünya", 678)
+        tk.Label(self.groupBox9, text="No").place(x=798, y=8)
         self.world_index_entry = tk.Entry(self.groupBox9)
-        self.world_index_entry.place(x=746, y=6, width=50)
+        self.world_index_entry.place(x=820, y=6, width=44)
         self.world_index_entry.insert(0, "0")
-        tk.Button(self.groupBox9, text="Dünyayı Yükle", command=self.load_world).place(x=802, y=2, width=110, height=32)
-        tk.Label(self.groupBox9, text="Koşu").place(x=918, y=8)
+        tk.Button(self.groupBox9, text="Dünyayı Yükle", command=self.load_world).place(x=870, y=2, width=104, height=32)
+        tk.Label(self.groupBox9, text="Koşu").place(x=980, y=8)
         self.run_name_entry = tk.Entry(self.groupBox9)
-        self.run_name_entry.place(x=956, y=6, width=80)
-        self.run_name_entry.insert(0, "ana")
-        tk.Button(self.groupBox9, text="Modeli İzle", command=self.watch_model).place(x=1042, y=2, width=100, height=32)
+        self.run_name_entry.place(x=1014, y=6, width=70)
+        self.run_name_entry.insert(0, "ana_s0")
+        tk.Button(self.groupBox9, text="Modeli İzle", command=self.watch_model).place(x=1090, y=2, width=94, height=32)
         self.train_status = tk.Label(self.groupBox9, text="Eğitim: durdu", anchor="w", fg="#555")
-        self.train_status.place(x=1148, y=8, width=205)
+        self.train_status.place(x=1190, y=8, width=165)
 
 
     # ------------------------------------------------------------------ #
@@ -455,6 +465,8 @@ class MainWindow(tk.Tk):
             int(self.thr_combo.get()),
             int(self.uav_combo.get()),
             int(self.goal_combo.get()),
+            VISIT_LABEL_TO_KEY[self.visit_combo.get()],
+            GROUND_LABEL_TO_KEY[self.ground_combo.get()],
         )
 
 
@@ -467,7 +479,11 @@ class MainWindow(tk.Tk):
             self.stop_active_simulation()
             world = build_world(split, index)
             load_into_engine(self.simulation_engine, world, uavs=cond.uavs, goals=cond.goals,
-                             thr=cond.thr, walls=cond.walls, zones=cond.zones)
+                             thr=cond.thr, walls=cond.walls, zones=cond.zones, ground=cond.has_ground)
+            # Kosul dunyasi: motor egitim/benchmark ile AYNI kurallarla calisir
+            # (adim saati, coklu ziyaret K ve bekleme suresi). Reset ile kalkar.
+            self.condition_config = sim_config(cond)
+            self.episode_limit = episode_limit(world, cond)[0]     # bolume ozgu sinir (D22)
             self.threshold_scale.set(cond.thr)
             self.simulation_engine.algorithm.reset()
         except (ValueError, RuntimeError) as exc:
@@ -488,7 +504,8 @@ class MainWindow(tk.Tk):
             messagebox.showerror("Model", str(exc))
             return
         self.load_world()
-        alg = DroneDQNAlgorithm(learner=learner, training=False, epsilon=0.0, max_episode_steps=4000)
+        alg = DroneDQNAlgorithm(learner=learner, training=False, epsilon=0.0,
+                                max_episode_steps=self.episode_limit)
         self.simulation_engine.algorithm = alg
         self.sync_algorithm_combo()
         self.simulation_engine.start_simulation()
@@ -532,12 +549,16 @@ class MainWindow(tk.Tk):
             self.train_proc.send_signal(signal.SIGINT)     # Ctrl+C ile ayni, guvenli durdurma
             self.train_status.config(text="Eğitim: durduruluyor…")
             return
-        name = self.run_name_entry.get().strip() or "ana"
+        name = self.run_name_entry.get().strip() or "ana_s0"
         log_dir = os.path.join(PROJECT_ROOT, "runs", name)
         os.makedirs(log_dir, exist_ok=True)
         out = open(os.path.join(log_dir, "gui_stdout.log"), "a")
+        # Tohum koşu adının sonundaki _s<N>'den (ana_s1 -> 1); yoksa 0. Var olan
+        # koşuda kayıtlı config.json geçerlidir, bu değer yalnızca yeni koşu içindir.
+        tail = name.rsplit("_s", 1)[-1] if "_s" in name else ""
+        seed = int(tail) if tail.isdigit() else 0
         self.train_proc = subprocess.Popen(
-            [sys.executable, "train.py", "--name", name],
+            [sys.executable, "train.py", "--name", name, "--seed", str(seed)],
             cwd=PROJECT_ROOT, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
         )
         self.training_running = True
@@ -548,7 +569,7 @@ class MainWindow(tk.Tk):
     def _poll_training(self) -> None:
         if self.train_proc is None:
             return
-        name = self.run_name_entry.get().strip() or "ana"
+        name = self.run_name_entry.get().strip() or "ana_s0"
         log = os.path.join(PROJECT_ROOT, "runs", name, "train.log")
         last = ""
         if os.path.exists(log):
@@ -565,6 +586,8 @@ class MainWindow(tk.Tk):
 
 
     def build_simulation_config(self) -> SimulationConfig:
+        if getattr(self, "condition_config", None) is not None:
+            return self.condition_config
         return SimulationConfig(
             target_eval_mode=self.target_eval_mode.get(),
             threshold1=float(self.threshold1_entry.get()),
@@ -736,6 +759,7 @@ class MainWindow(tk.Tk):
 
     def reset_simulation(self):
         self.stop_active_simulation()
+        self.condition_config = None          # GUI ayarlarina don
         self.simulation_engine.reset_simulation()
         self.draw_canvas()
         messagebox.showinfo(

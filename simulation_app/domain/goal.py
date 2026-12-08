@@ -38,6 +38,7 @@ class Goal(Entity):
         self.number_id = None
         self.emoji_id = None
         self.last_visited_time = None
+        self.visit_count = 0
         self.state = state
 
     @property
