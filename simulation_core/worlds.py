@@ -1,0 +1,239 @@
+"""
+Ortak dunya uretimi (egitim ve benchmark icin ayni kod).
+
+Bir dunya yalnizca (ana tohum, bolum, indeks) ile belirlenir ve drone sayisindan,
+hedef sayisindan, ortamdan ve esikten (threshold) BAGIMSIZDIR:
+
+    merkez (suru ussu), duvarlar, ruzgar bolgeleri, MAX_GOALS hedef (sirali),
+    MAX_UAVS drone icin yerlesim cekilisleri (sirali).
+
+Her kosul bu dunyanin ON EKINI kullanir: 3 drone = ilk 3 drone, 10 hedef = ilk
+10 hedef. Ortamlar katmanlari acar/kapatir; duvar ve bolgeler her kosulda ayni.
+
+Drone yerlesimi (karar D4): drone 0 merkezin 0-0.3 x esik yakinina, drone i
+(i>0) daha once yerlesmis bir drone'a 0.3-0.9 x esik uzakliga konur. Cekilisler
+(ebeveyn, aci, uzaklik carpani) esik biriminde BIR KEZ yapilir ve her esikte
+olceklenir; boylece merkez ve zincirin sekli tum esiklerde aynidir. Harita
+disina ya da duvara dusen konumda ayni listedeki bir sonraki cekilis denenir
+(deterministik). Drone i yalnizca 0..i-1'e bagli oldugu icin on ek ozelligi
+korunur ve her on ek bagli bir agdir.
+
+Egitim ("train") ve benchmark ("bench") dunyalari ayri tohum uzaylarindan
+gelir (SHA-256 turetimi), birbirleriyle kesismez.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import random
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from simulation_core.slow_zones import SlowZone, SlowZoneConfig, generate_slow_zones
+from simulation_core.walls import Wall, WallConfig, generate_walls, point_segment_distance
+
+Point = Tuple[float, float]
+
+CANVAS_W = 960
+CANVAS_H = 760
+BORDER = 40.0
+MAX_UAVS = 20
+MAX_GOALS = 100
+MIN_GOAL_SEP = 50.0
+GOAL_CENTER_SEP = 30.0
+FIRST_UAV_FACTOR = (0.0, 0.3)
+UAV_LINK_FACTOR = (0.3, 0.9)
+UAV_MIN_SEP = 8.0
+DRAWS_PER_UAV = 64
+SPLITS = ("train", "bench")
+
+WALL_CONFIG = WallConfig(
+    enabled=True, count_min=2, count_max=4, length_min=80.0, length_max=250.0,
+    clearance=25.0, min_wall_gap=25.0, canvas_width=CANVAS_W, canvas_height=CANVAS_H,
+    regenerate_on_start=False,
+)
+ZONE_CONFIG = SlowZoneConfig(
+    enabled=True, count_min=2, count_max=4, radius_min=60.0, radius_max=140.0,
+    speed_factor=0.5, canvas_width=CANVAS_W, canvas_height=CANVAS_H,
+    regenerate_on_start=False,
+)
+
+
+def derive_seed(master_seed: int, split: str, index: int) -> int:
+    """(ana tohum, bolum, indeks) -> 63 bitlik tohum. Bolumler kesismez."""
+    if split not in SPLITS:
+        raise ValueError(f"Bilinmeyen bolum: {split}")
+    h = hashlib.sha256(f"uav-world|{int(master_seed)}|{split}|{int(index)}".encode()).digest()
+    return int.from_bytes(h[:8], "big") >> 1
+
+
+def _hash(payload) -> str:
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _inside(x: float, y: float) -> bool:
+    return BORDER <= x <= CANVAS_W - BORDER and BORDER <= y <= CANVAS_H - BORDER
+
+
+@dataclass(frozen=True)
+class WorldSpec:
+    split: str
+    index: int
+    master_seed: int
+    seed: int
+    center: Point
+    walls: Tuple[Wall, ...]
+    zones: Tuple[SlowZone, ...]
+    goals: Tuple[Point, ...]
+    # drone i icin cekilisler: (ebeveyn secici u in [0,1), aci, uzaklik carpani)
+    uav_draws: Tuple[Tuple[Tuple[float, float, float], ...], ...]
+    _layouts: Dict[float, Tuple[Point, ...]] = field(default_factory=dict, compare=False, repr=False)
+
+    # ------------------------------------------------------------------ #
+    @property
+    def fingerprint(self) -> str:
+        """Dunyanin esikten bagimsiz tum icerigi (SHA-256, ilk 16 hex)."""
+        return _hash({
+            "c": self.center,
+            "w": [(w.x1, w.y1, w.x2, w.y2) for w in self.walls],
+            "z": [(z.x, z.y, z.radius) for z in self.zones],
+            "g": self.goals,
+            "d": self.uav_draws,
+        })
+
+    def layout_fingerprint(self, thr: float) -> str:
+        return _hash({"w": self.fingerprint, "thr": float(thr), "u": self.uav_layout(thr)})
+
+    def wall_free(self, x: float, y: float) -> bool:
+        clear = WALL_CONFIG.clearance
+        return all(
+            point_segment_distance((x, y), (w.x1, w.y1), (w.x2, w.y2)) >= clear
+            for w in self.walls
+        )
+
+    def uav_layout(self, thr: float) -> Tuple[Point, ...]:
+        """Esige gore olceklenmis MAX_UAVS drone konumu (sirali, on ek bagli)."""
+        thr = float(thr)
+        cached = self._layouts.get(thr)
+        if cached is not None:
+            return cached
+        placed: List[Point] = []
+
+        def ok(x: float, y: float) -> bool:
+            return (
+                _inside(x, y)
+                and self.wall_free(x, y)
+                and all(math.hypot(x - px, y - py) >= UAV_MIN_SEP for px, py in placed)
+            )
+
+        for i in range(MAX_UAVS):
+            point: Optional[Point] = None
+            for u, ang, rf in self.uav_draws[i]:
+                if i == 0:
+                    ax, ay = self.center
+                    r = rf * thr
+                else:
+                    ax, ay = placed[int(u * i)]
+                    r = rf * thr
+                x = round(ax + r * math.cos(ang), 3)
+                y = round(ay + r * math.sin(ang), 3)
+                if ok(x, y):
+                    point = (x, y)
+                    break
+            if point is None:
+                point = self._fallback(i, thr, placed, ok)
+            placed.append(point)
+        layout = tuple(placed)
+        self._layouts[thr] = layout
+        return layout
+
+    def _fallback(self, i: int, thr: float, placed: List[Point], ok) -> Point:
+        """Hicbir cekilis uygun degilse: deterministik halka taramasi."""
+        anchors = [self.center] if i == 0 else placed
+        factors = (0.15, 0.05) if i == 0 else (0.85, 0.6, 0.35)
+        for ax, ay in anchors:
+            for rf in factors:
+                for k in range(72):
+                    ang = 2.0 * math.pi * k / 72.0
+                    x = round(ax + rf * thr * math.cos(ang), 3)
+                    y = round(ay + rf * thr * math.sin(ang), 3)
+                    if ok(x, y):
+                        return (x, y)
+        raise RuntimeError(
+            f"Dunya {self.split}/{self.index}: drone {i + 1} esik {thr} icin yerlestirilemedi"
+        )
+
+
+def build_world(split: str, index: int, master_seed: int = 2026) -> WorldSpec:
+    seed = derive_seed(master_seed, split, index)
+    # Her katmanin kendi rastgele akisi: biri degisse digerleri degismez.
+    r_center = random.Random(f"{seed}|center")
+    r_wall = random.Random(f"{seed}|walls")
+    r_zone = random.Random(f"{seed}|zones")
+    r_uav = random.Random(f"{seed}|uavs")
+    r_goal = random.Random(f"{seed}|goals")
+
+    center = (
+        float(round(r_center.uniform(0.25 * CANVAS_W, 0.75 * CANVAS_W))),
+        float(round(r_center.uniform(0.25 * CANVAS_H, 0.75 * CANVAS_H))),
+    )
+    walls = tuple(generate_walls(r_wall, WALL_CONFIG, [center]))
+    zones = tuple(generate_slow_zones(r_zone, ZONE_CONFIG))
+
+    draws = []
+    for i in range(MAX_UAVS):
+        lo, hi = FIRST_UAV_FACTOR if i == 0 else UAV_LINK_FACTOR
+        draws.append(tuple(
+            (r_uav.random(), r_uav.uniform(0.0, 2.0 * math.pi), r_uav.uniform(lo, hi))
+            for _ in range(DRAWS_PER_UAV)
+        ))
+
+    clear = WALL_CONFIG.clearance
+
+    def wall_free(x: float, y: float) -> bool:
+        return all(point_segment_distance((x, y), (w.x1, w.y1), (w.x2, w.y2)) >= clear for w in walls)
+
+    goals: List[Point] = []
+    sep = MIN_GOAL_SEP
+    while len(goals) < MAX_GOALS:
+        placed = False
+        for _ in range(4000):
+            x = float(round(r_goal.uniform(BORDER, CANVAS_W - BORDER)))
+            y = float(round(r_goal.uniform(BORDER, CANVAS_H - BORDER)))
+            if (
+                wall_free(x, y)
+                and math.hypot(x - center[0], y - center[1]) >= GOAL_CENTER_SEP
+                and all(math.hypot(x - gx, y - gy) >= sep for gx, gy in goals)
+            ):
+                goals.append((x, y))
+                placed = True
+                break
+        if not placed:
+            sep *= 0.8  # yalnizca sonraki hedefleri etkiler; on ekler korunur
+
+    return WorldSpec(
+        split=split, index=int(index), master_seed=int(master_seed), seed=seed,
+        center=center, walls=walls, zones=zones, goals=tuple(goals),
+        uav_draws=tuple(draws),
+    )
+
+
+def load_into_engine(engine, world: WorldSpec, *, uavs: int, goals: int, thr: float,
+                     walls: bool, zones: bool) -> None:
+    """Dunyanin kosula dusen on ekini motora yukler (yer istasyonu yok)."""
+    if not (1 <= uavs <= MAX_UAVS and 1 <= goals <= MAX_GOALS):
+        raise ValueError("drone/hedef sayisi dunya sinirlari disinda")
+    engine.stop_simulation()
+    env = engine.environment
+    env.reset()
+    engine.comm_thr = float(thr)
+    for x, y in world.uav_layout(thr)[:uavs]:
+        engine.add_uav(x, y)
+    for x, y in world.goals[:goals]:
+        engine.add_goal(x, y)
+    engine.set_wall_config(WALL_CONFIG if walls else None)
+    engine.set_slow_zone_config(ZONE_CONFIG if zones else None)
+    engine.walls = list(world.walls) if walls else []
+    engine.slow_zones = list(world.zones) if zones else []

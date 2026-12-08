@@ -11,3 +11,7 @@ dist/
 *.egg-info/
 .vscode/
 simulation_log.txt
+
+# Egitim ve benchmark ciktilari (buyuk; git disinda tutulur)
+runs/
+results/

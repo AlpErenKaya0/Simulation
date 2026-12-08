@@ -4,13 +4,14 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 
-from algorithms.model import (
-    DroneDQNAlgorithm,
-    DroneDQNSlowZoneAlgorithm,
-    DroneDQNWallAlgorithm,
-    DroneDQNWallZoneAlgorithm,
-    algorithm_class_for,
-)
+import os
+import signal
+import subprocess
+import sys
+
+from algorithms.model import DroneDQNAlgorithm
+from algorithms.reinforcementagent import load_checkpoint
+from experiments.conditions import ENV_LABELS, ENVS, GOAL_COUNTS, THRESHOLDS, UAV_COUNTS, Condition
 from simulation_app.domain.vector import Vector
 from simulation_app.hardware.co_drone import CoDroneDependencyError, co_Drone
 from simulation_app.hardware.real_drone_thread import RealDroneThread
@@ -18,28 +19,13 @@ from simulation_app.support.functions import MatrixOperation
 from simulation_app.support.generate_uav import GenerateUAV
 from simulation_core.config import SimulationConfig
 from simulation_core.engine import SimulationEngine
-from simulation_core.slow_zones import SlowZoneConfig
-from simulation_core.walls import WallConfig
+from simulation_core.worlds import build_world, load_into_engine
 
-
-# Registry'de kayitli olmasalar da arayuzun kurabilecegi algoritmalar.
-LOCAL_ALGORITHMS = {
-    cls.name: cls
-    for cls in (
-        DroneDQNAlgorithm,
-        DroneDQNSlowZoneAlgorithm,
-        DroneDQNWallAlgorithm,
-        DroneDQNWallZoneAlgorithm,
-    )
-}
-NORMAL_RL_NAME = DroneDQNAlgorithm.name
-
-SLOW_ZONE_FACTOR = 0.5          # bolge icinde hiz carpani (sabit)
-FAST_TRAINING_STEPS_PER_TICK = 5  # hizli egitimde bir cizimde atilan adim
-
-TRAIN_TEXT = "Yapay Zeka Eğit"
-ENV_TRAIN_TEXT = "Ortamlı Yapay Zeka Eğit (seçili engellerle)"
-STOP_TEXT = "Eğitimi Durdur"
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TRAIN_TEXT = "Yapay Zeka Eğit (train.py)"
+STOP_TEXT = "Eğitimi Durdur (güvenli)"
+ENV_LABEL_TO_KEY = {v: k for k, v in ENV_LABELS.items()}
+SPLIT_LABELS = {"Eğitim dünyası": "train", "Test (benchmark) dünyası": "bench"}
 
 
 class MainWindow(tk.Tk):
@@ -59,12 +45,10 @@ class MainWindow(tk.Tk):
         self.algorithm_name_by_label = {}
 
 
+        # Egitim GUI'de degil, AYNI kodla (train.py) alt surecte calisir (D16).
+        self.train_proc = None
         self.training_running = False
-        self.training_mode = None  # "normal" | "env"
-        self.training_zones = False
-        self.training_walls = False
-        self.training_uav_count = 0
-        self.training_goal_count = 0
+        self._status_tick = 0
 
 
         self.initialize_components()
@@ -267,8 +251,8 @@ class MainWindow(tk.Tk):
         tk.Label(self.groupBox2, text="Threshold").place(x=10, y=20)
         self.threshold_scale = tk.Scale(
             self.groupBox2,
-            from_=100.0,
-            to=300.0,
+            from_=50.0,
+            to=500.0,
             resolution=0.1,
             orient="horizontal",
             length=200,
@@ -369,90 +353,39 @@ class MainWindow(tk.Tk):
 
 
         # ------------------------------------------------------------ #
-        # Ortam paneli (canvas'in altinda): ruzgar AND/OR duvar        #
+        # Kosul ve dunya: egitim/benchmark ile AYNI uretici            #
         # ------------------------------------------------------------ #
         self.groupBox9 = tk.LabelFrame(
             self,
-            text="Ortam Engelleri (ajan bunları görmez, sadece etkisini hisseder)",
+            text="Koşul ve dünya (eğitim/benchmark ile aynı üretici; ajan duvar/rüzgârı görmez)",
             font=("Microsoft Sans Serif", 12),
         )
         self.groupBox9.place(x=7, y=764, width=1360, height=68)
 
+        def combo(x, w, values, default, label, lx):
+            tk.Label(self.groupBox9, text=label).place(x=lx, y=8)
+            c = ttk.Combobox(self.groupBox9, values=values, state="readonly")
+            c.place(x=x, y=6, width=w)
+            c.set(default)
+            return c
 
-        self.zones_active_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(
-            self.groupBox9,
-            text="Rüzgar",
-            variable=self.zones_active_var,
-            command=self.on_environment_toggled,
-        ).place(x=4, y=6)
-        tk.Label(self.groupBox9, text="Sayı").place(x=82, y=8)
-        self.zone_count_min_entry = tk.Entry(self.groupBox9)
-        self.zone_count_min_entry.place(x=116, y=8, width=30)
-        self.zone_count_min_entry.insert(0, "2")
-        tk.Label(self.groupBox9, text="-").place(x=148, y=8)
-        self.zone_count_max_entry = tk.Entry(self.groupBox9)
-        self.zone_count_max_entry.place(x=158, y=8, width=30)
-        self.zone_count_max_entry.insert(0, "4")
-        tk.Label(self.groupBox9, text="Yarıçap").place(x=196, y=8)
-        self.zone_radius_min_entry = tk.Entry(self.groupBox9)
-        self.zone_radius_min_entry.place(x=252, y=8, width=38)
-        self.zone_radius_min_entry.insert(0, "60")
-        tk.Label(self.groupBox9, text="-").place(x=292, y=8)
-        self.zone_radius_max_entry = tk.Entry(self.groupBox9)
-        self.zone_radius_max_entry.place(x=302, y=8, width=38)
-        self.zone_radius_max_entry.insert(0, "140")
-        tk.Label(self.groupBox9, text=f"×{SLOW_ZONE_FACTOR:g}").place(x=344, y=8)
-
-
-        self.walls_active_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(
-            self.groupBox9,
-            text="Duvar",
-            variable=self.walls_active_var,
-            command=self.on_environment_toggled,
-        ).place(x=392, y=6)
-        tk.Label(self.groupBox9, text="Sayı").place(x=466, y=8)
-        self.wall_count_min_entry = tk.Entry(self.groupBox9)
-        self.wall_count_min_entry.place(x=500, y=8, width=30)
-        self.wall_count_min_entry.insert(0, "2")
-        tk.Label(self.groupBox9, text="-").place(x=532, y=8)
-        self.wall_count_max_entry = tk.Entry(self.groupBox9)
-        self.wall_count_max_entry.place(x=542, y=8, width=30)
-        self.wall_count_max_entry.insert(0, "4")
-        tk.Label(self.groupBox9, text="Uzunluk").place(x=580, y=8)
-        self.wall_length_min_entry = tk.Entry(self.groupBox9)
-        self.wall_length_min_entry.place(x=640, y=8, width=38)
-        self.wall_length_min_entry.insert(0, "80")
-        tk.Label(self.groupBox9, text="-").place(x=680, y=8)
-        self.wall_length_max_entry = tk.Entry(self.groupBox9)
-        self.wall_length_max_entry.place(x=690, y=8, width=38)
-        self.wall_length_max_entry.insert(0, "250")
-
-
-        self.EnvGenerateButton = tk.Button(
-            self.groupBox9,
-            text="Yeni Ortam",
-            command=self.generate_environment,
-        )
-        self.EnvGenerateButton.place(x=742, y=2, width=100, height=32)
-
-
-        self.fast_training_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(
-            self.groupBox9,
-            text="Hızlı eğitim",
-            variable=self.fast_training_var,
-        ).place(x=850, y=6)
-
-
-        self.EnvTrainButton = tk.Button(
-            self.groupBox9,
-            text=ENV_TRAIN_TEXT,
-            font=("Microsoft Sans Serif", 11),
-            command=self.toggle_env_training,
-        )
-        self.EnvTrainButton.place(x=960, y=2, width=390, height=32)
+        self.env_combo = combo(48, 150, [ENV_LABELS[e] for e in ENVS], ENV_LABELS["duvarli_ruzgarli"], "Ortam", 4)
+        self.thr_combo = combo(242, 55, [str(t) for t in THRESHOLDS], "200", "Eşik", 204)
+        self.uav_combo = combo(348, 45, [str(u) for u in UAV_COUNTS], "5", "Drone", 302)
+        self.goal_combo = combo(445, 50, [str(g) for g in GOAL_COUNTS], "10", "Hedef", 400)
+        self.split_combo = combo(545, 170, list(SPLIT_LABELS), "Test (benchmark) dünyası", "Dünya", 502)
+        tk.Label(self.groupBox9, text="No").place(x=722, y=8)
+        self.world_index_entry = tk.Entry(self.groupBox9)
+        self.world_index_entry.place(x=746, y=6, width=50)
+        self.world_index_entry.insert(0, "0")
+        tk.Button(self.groupBox9, text="Dünyayı Yükle", command=self.load_world).place(x=802, y=2, width=110, height=32)
+        tk.Label(self.groupBox9, text="Koşu").place(x=918, y=8)
+        self.run_name_entry = tk.Entry(self.groupBox9)
+        self.run_name_entry.place(x=956, y=6, width=80)
+        self.run_name_entry.insert(0, "ana")
+        tk.Button(self.groupBox9, text="Modeli İzle", command=self.watch_model).place(x=1042, y=2, width=100, height=32)
+        self.train_status = tk.Label(self.groupBox9, text="Eğitim: durdu", anchor="w", fg="#555")
+        self.train_status.place(x=1148, y=8, width=205)
 
 
     # ------------------------------------------------------------------ #
@@ -460,15 +393,8 @@ class MainWindow(tk.Tk):
     # ------------------------------------------------------------------ #
 
     def select_algorithm(self, algorithm_name: str) -> None:
-        """Registry ile kurar; registry tanimiyorsa yerel sinifi kullanir."""
-        try:
-            self.simulation_engine.set_algorithm(algorithm_name)
-        except Exception:
-            cls = LOCAL_ALGORITHMS.get(algorithm_name)
-            if cls is None:
-                raise
-            self.simulation_engine.algorithm = cls()
-            self.simulation_engine.algorithm.reset()
+        """Registry ile kurar. Drone DQN secilirse egitilmis model icin 'Modeli Izle' kullanilir."""
+        self.simulation_engine.set_algorithm(algorithm_name)
         self.sync_algorithm_combo()
 
 
@@ -478,12 +404,6 @@ class MainWindow(tk.Tk):
             item["display_name"]: item["name"]
             for item in metadata
         }
-        known_names = set(self.algorithm_name_by_label.values())
-        for name, cls in LOCAL_ALGORITHMS.items():
-            if name not in known_names:
-                self.algorithm_name_by_label[cls.display_name] = name
-
-
         self.algorithm_combo["values"] = list(self.algorithm_name_by_label)
         self.sync_algorithm_combo()
 
@@ -529,83 +449,51 @@ class MainWindow(tk.Tk):
         return width, height
 
 
-    def build_slow_zone_config(self) -> SlowZoneConfig:
-        width, height = self.canvas_size()
-        config = SlowZoneConfig(
-            enabled=True,
-            count_min=int(self.zone_count_min_entry.get()),
-            count_max=int(self.zone_count_max_entry.get()),
-            radius_min=float(self.zone_radius_min_entry.get()),
-            radius_max=float(self.zone_radius_max_entry.get()),
-            speed_factor=SLOW_ZONE_FACTOR,
-            canvas_width=width,
-            canvas_height=height,
-            regenerate_on_start=False,
+    def selected_condition(self) -> Condition:
+        return Condition(
+            ENV_LABEL_TO_KEY[self.env_combo.get()],
+            int(self.thr_combo.get()),
+            int(self.uav_combo.get()),
+            int(self.goal_combo.get()),
         )
-        config.validate()
-        return config
 
 
-    def build_wall_config(self) -> WallConfig:
-        width, height = self.canvas_size()
-        config = WallConfig(
-            enabled=True,
-            count_min=int(self.wall_count_min_entry.get()),
-            count_max=int(self.wall_count_max_entry.get()),
-            length_min=float(self.wall_length_min_entry.get()),
-            length_max=float(self.wall_length_max_entry.get()),
-            canvas_width=width,
-            canvas_height=height,
-            regenerate_on_start=False,
-        )
-        config.validate()
-        return config
+    def load_world(self) -> None:
+        """Secili kosulun dunyasini egitim/benchmark ile ayni ureticiden yukler."""
+        try:
+            cond = self.selected_condition()
+            split = SPLIT_LABELS[self.split_combo.get()]
+            index = int(self.world_index_entry.get())
+            self.stop_active_simulation()
+            world = build_world(split, index)
+            load_into_engine(self.simulation_engine, world, uavs=cond.uavs, goals=cond.goals,
+                             thr=cond.thr, walls=cond.walls, zones=cond.zones)
+            self.threshold_scale.set(cond.thr)
+            self.simulation_engine.algorithm.reset()
+        except (ValueError, RuntimeError) as exc:
+            messagebox.showerror("Dünya", str(exc))
+            return
+        self.draw_canvas()
 
 
-    def apply_environment(self, regenerate: bool) -> None:
-        """Isaretli engellerin ayarlarini motora verir. regenerate=True ise
-        yeniden uretir, degilse yalnizca eksik olanlari uretir."""
-        engine = self.simulation_engine
-        if self.zones_active_var.get():
-            engine.set_slow_zone_config(self.build_slow_zone_config())
-            if regenerate or not engine.slow_zones:
-                engine.generate_slow_zones()
-        else:
-            engine.set_slow_zone_config(None)
-
-
-        if self.walls_active_var.get():
-            engine.set_wall_config(self.build_wall_config())
-            if regenerate or not engine.walls:
-                engine.generate_walls()
-        else:
-            engine.set_wall_config(None)
-
-
-    def generate_environment(self) -> None:
-        if not (self.zones_active_var.get() or self.walls_active_var.get()):
-            messagebox.showinfo(
-                "Ortam",
-                "Önce Rüzgar ve/veya Duvar kutusunu işaretleyin.",
-            )
+    def watch_model(self) -> None:
+        """Kosunun son global modelini (egitimdeki ag) secili dunyada epsilon=0 ile oynatir."""
+        path = os.path.join(PROJECT_ROOT, "runs", self.run_name_entry.get().strip(), "global", "latest.pt")
+        if not os.path.exists(path):
+            messagebox.showerror("Model", f"Model bulunamadı:\n{path}")
             return
         try:
-            self.stop_active_simulation()
-            self.apply_environment(regenerate=True)
-        except ValueError as exc:
-            messagebox.showerror("Ortam", str(exc))
+            learner, extra = load_checkpoint(path, with_optimizer=False)
+        except Exception as exc:
+            messagebox.showerror("Model", str(exc))
             return
-        self.draw_canvas()
-
-
-    def on_environment_toggled(self) -> None:
-        if self.training_running:
-            return
-        if not self.zones_active_var.get():
-            self.simulation_engine.set_slow_zone_config(None)
-        if not self.walls_active_var.get():
-            self.simulation_engine.set_wall_config(None)
-        self.draw_canvas()
+        self.load_world()
+        alg = DroneDQNAlgorithm(learner=learner, training=False, epsilon=0.0, max_episode_steps=4000)
+        self.simulation_engine.algorithm = alg
+        self.sync_algorithm_combo()
+        self.simulation_engine.start_simulation()
+        self.StartButton.config(text="Stop")
+        self.train_status.config(text=f"İzleniyor: iterasyon {extra.get('iteration', '?')}")
 
 
     def draw_slow_zones(self) -> None:
@@ -636,134 +524,49 @@ class MainWindow(tk.Tk):
 
 
     # ------------------------------------------------------------------ #
-    # Egitim                                                             #
+    # Egitim: train.py ile AYNI kod (alt surec)                          #
     # ------------------------------------------------------------------ #
 
     def toggle_training(self) -> None:
-        self._toggle_training("normal")
-
-
-    def toggle_env_training(self) -> None:
-        self._toggle_training("env")
-
-
-    def _toggle_training(self, mode: str) -> None:
-        if self.training_running:
-            self.stop_active_simulation()
+        if self.train_proc is not None and self.train_proc.poll() is None:
+            self.train_proc.send_signal(signal.SIGINT)     # Ctrl+C ile ayni, guvenli durdurma
+            self.train_status.config(text="Eğitim: durduruluyor…")
             return
-
-
-        uav_count = len(self.simulation_engine.uavs)
-        goal_count = len(self.simulation_engine.goals)
-
-
-        if uav_count == 0 or goal_count == 0:
-            messagebox.showerror(
-                "Eğitim",
-                "Önce en az bir UAV ve bir hedef oluşturmalısınız.",
-            )
-            return
-
-
-        if any(
-            isinstance(uav, co_Drone)
-            for uav in self.simulation_engine.uavs
-        ):
-            messagebox.showerror(
-                "Eğitim",
-                "Bu eğitim döngüsü yalnızca simülasyon UAV'leri içindir. "
-                "CoDrone kullanmadan UAV oluşturunuz.",
-            )
-            return
-
-
-        zones = mode == "env" and self.zones_active_var.get()
-        walls = mode == "env" and self.walls_active_var.get()
-        if mode == "env" and not (zones or walls):
-            messagebox.showerror(
-                "Eğitim",
-                "Ortamlı eğitim için Rüzgar ve/veya Duvar kutusunu işaretleyin. "
-                "Engelsiz eğitim için 'Yapay Zeka Eğit' butonunu kullanın.",
-            )
-            return
-
-
-        try:
-            self.build_simulation_config()
-            zone_config = self.build_slow_zone_config() if zones else None
-            wall_config = self.build_wall_config() if walls else None
-            self.stop_active_simulation()
-
-
-            # Her model kendi ortaminda egitilir: engelsiz model engelsiz,
-            # ruzgarli model ruzgarli, duvar+ruzgar modeli ikisiyle birlikte.
-            self.simulation_engine.set_slow_zone_config(zone_config)
-            self.simulation_engine.set_wall_config(wall_config)
-            # Egitim her zaman taze algoritma ile baslar: kendi "last" kaydini yukler.
-            alg_cls = algorithm_class_for(zones=zones, walls=walls)
-            self.select_algorithm(alg_cls.name)
-
-
-            self.training_uav_count = uav_count
-            self.training_goal_count = goal_count
-            self.training_mode = mode
-            self.training_zones = zones
-            self.training_walls = walls
-            self.training_running = True
-            self.simulation_engine.algorithm.enable_training(True)
-            if mode == "env":
-                self.EnvTrainButton.config(text=STOP_TEXT)
-            else:
-                self.TrainButton.config(text=STOP_TEXT)
-
-
-            self.start_training_episode()
-
-
-        except (ValueError, TypeError, CoDroneDependencyError) as exc:
-            self.stop_active_simulation()
-            messagebox.showerror("Eğitim Hatası", str(exc))
-
-
-    def start_training_episode(self) -> None:
-        if not self.training_running:
-            return
-
-
-        self.simulation_engine.stop_simulation()
-
-
-        width, height = self.canvas_size()
-
-
-        self.simulation_engine.generate_goals(
-            self.training_goal_count,
-            width,
-            height,
+        name = self.run_name_entry.get().strip() or "ana"
+        log_dir = os.path.join(PROJECT_ROOT, "runs", name)
+        os.makedirs(log_dir, exist_ok=True)
+        out = open(os.path.join(log_dir, "gui_stdout.log"), "a")
+        self.train_proc = subprocess.Popen(
+            [sys.executable, "train.py", "--name", name],
+            cwd=PROJECT_ROOT, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
         )
-        self.simulation_engine.generate_uavs(
-            self.training_uav_count,
-            width,
-            height,
-        )
-        if self.training_zones:
-            self.simulation_engine.generate_slow_zones()
-        if self.training_walls:
-            # Duvarlar drone ve hedeflerden sonra, onlardan uzak uretilir.
-            self.simulation_engine.generate_walls()
+        self.training_running = True
+        self.TrainButton.config(text=STOP_TEXT)
+        self.train_status.config(text=f"Eğitim: '{name}' başladı")
 
 
-        self.simulation_engine.start_simulation()
-        self.draw_canvas()
+    def _poll_training(self) -> None:
+        if self.train_proc is None:
+            return
+        name = self.run_name_entry.get().strip() or "ana"
+        log = os.path.join(PROJECT_ROOT, "runs", name, "train.log")
+        last = ""
+        if os.path.exists(log):
+            with open(log, encoding="utf-8") as f:
+                lines = f.read().splitlines()[-1:]
+                last = lines[0][22:] if lines else ""
+        if self.train_proc.poll() is not None:
+            self.train_proc = None
+            self.training_running = False
+            self.TrainButton.config(text=TRAIN_TEXT)
+            self.train_status.config(text=("Eğitim durdu. " + last)[:60])
+        else:
+            self.train_status.config(text=last[:60] or "Eğitim çalışıyor…")
 
 
     def build_simulation_config(self) -> SimulationConfig:
         return SimulationConfig(
-            target_eval_mode=(
-                "single_visit"
-                if self.training_running
-                else self.target_eval_mode.get()
-            ),
+            target_eval_mode=self.target_eval_mode.get(),
             threshold1=float(self.threshold1_entry.get()),
             threshold2=float(self.threshold2_entry.get()),
             simulation_time=float(self.simulation_time_entry.get()),
@@ -1169,17 +972,6 @@ class MainWindow(tk.Tk):
 
 
     def stop_active_simulation(self) -> None:
-        algorithm = self.simulation_engine.algorithm
-        if hasattr(algorithm, "enable_training"):
-            algorithm.enable_training(False)
-        self.training_running = False
-        self.training_mode = None
-        self.training_zones = False
-        self.training_walls = False
-        self.TrainButton.config(text=TRAIN_TEXT)
-        self.EnvTrainButton.config(text=ENV_TRAIN_TEXT)
-
-
         self.stop_real_drone_session()
         self.simulation_engine.stop_simulation()
         self.StartButton.config(text="Start")
@@ -1214,16 +1006,8 @@ class MainWindow(tk.Tk):
 
 
     def start_simulation(self):
-        if self.training_running:
-            self.stop_active_simulation()
-            return
-
-
         if not self.simulation_engine.simulation_running:
             try:
-                self.apply_environment(regenerate=False)
-
-
                 self.simulation_engine.start_simulation()
                 self.start_real_drone_session()
 
@@ -1249,67 +1033,24 @@ class MainWindow(tk.Tk):
 
     def update_loop(self):
         if self.simulation_engine.simulation_running:
-            steps = (
-                FAST_TRAINING_STEPS_PER_TICK
-                if self.training_running and self.fast_training_var.get()
-                else 1
-            )
             stop_reason = None
-            for _ in range(steps):
-                try:
-                    stop_reason = self.simulation_engine.move_uavs()
-                except (ValueError, TypeError, RuntimeError) as exc:
-                    self.stop_active_simulation()
-                    messagebox.showerror("Error", str(exc))
-                    stop_reason = None
-                    break
-                if stop_reason is not None or not self.simulation_engine.simulation_running:
-                    break
+            try:
+                stop_reason = self.simulation_engine.move_uavs()
+            except (ValueError, TypeError, RuntimeError) as exc:
+                self.stop_active_simulation()
+                messagebox.showerror("Error", str(exc))
+            if stop_reason in {"all_goals_visited", "network_disconnected", "time_elapsed"}:
+                self.stop_active_simulation()
+                text = {
+                    "all_goals_visited": "Tüm hedefler ziyaret edildi.",
+                    "network_disconnected": "Haberleşme ağı koptu.",
+                    "time_elapsed": "Süre doldu.",
+                }[stop_reason]
+                messagebox.showinfo("Simülasyon bitti", text)
 
-
-            if stop_reason in {
-                "all_goals_visited",
-                "network_disconnected",
-                "time_elapsed",
-            }:
-                if self.training_running:
-                    try:
-                        self.start_training_episode()
-
-
-                    except (
-                        ValueError,
-                        TypeError,
-                        CoDroneDependencyError,
-                    ) as exc:
-                        self.stop_active_simulation()
-                        messagebox.showerror(
-                            "Eğitim Hatası",
-                            str(exc),
-                        )
-
-
-                else:
-                    self.stop_active_simulation()
-
-
-                    if stop_reason == "all_goals_visited":
-                        messagebox.showinfo(
-                            "Simulation Complete",
-                            "All goals have been visited.",
-                        )
-                    elif stop_reason == "network_disconnected":
-                        messagebox.showinfo(
-                            "Simulation Complete",
-                            "Network disconnected.",
-                        )
-                    else:
-                        messagebox.showinfo(
-                            "Simulation Complete",
-                            "Simulation time has elapsed.",
-                        )
-
-
+        self._status_tick += 1
+        if self._status_tick % 20 == 0:
+            self._poll_training()
         self.draw_canvas()
         self.after(100, self.update_loop)
 

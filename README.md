@@ -19,26 +19,34 @@ This project provides a flexible simulation framework for studying heterogeneous
 ## 📁 Project Structure
 
 ```
-├── simulation_core/        # Core simulation engine and APIs
-│   ├── engine.py          # Main simulation engine
-│   ├── environment.py     # Simulation environment management
-│   ├── algorithm_api.py   # Algorithm interface definitions
-│   ├── config.py          # Configuration management
-│   ├── registry.py        # Algorithm registry
-│   └── topology.py        # Network topology
-├── simulation_app/         # Application layer
-│   ├── domain/            # Domain entities (UAV, Ground, Goal, Vector)
-│   ├── ui/                # Graphical user interface
-│   ├── hardware/          # Hardware integrations (Tello, CoDrone)
-│   └── support/           # Utility functions and helpers
-├── algorithms/             # Built-in routing algorithms
-│   ├── base.py            # Base algorithm class
-│   ├── current.py         # Current algorithm
-│   └── greedy.py          # Greedy algorithm
-├── user_algorithms/        # User-defined algorithms
+├── simulation_core/        # Engine, walls, wind zones, shared world generator (worlds.py), API, registry
+├── simulation_app/         # Domain entities, GUI, hardware integrations
+├── algorithms/             # DQN agent (reinforcementagent.py, model.py), Greedy, Connectivity-aware
+├── experiments/            # Condition grid, episode runner, recording, iterative trainer, statistics
+├── tools/replay.py         # Replays any recorded episode exactly from its decision log
+├── train.py                # Iterative global-DQN training (resumable)
+├── benchmark.py            # Common-world benchmark over the full condition grid
+├── tablolar.py             # Per-condition and combined result tables
 ├── tests/                  # Unit tests
-└── docs/                   # Documentation (if available)
+└── docs/                   # MIMARI_V2.md (design decisions), KOD_DOKUMANTASYONU.md (code documentation)
 ```
+
+## 🔬 Experiments (architecture v2)
+
+Full description: [docs/MIMARI_V2.md](docs/MIMARI_V2.md) and [docs/KOD_DOKUMANTASYONU.md](docs/KOD_DOKUMANTASYONU.md).
+
+```bash
+python train.py --name ana                                      # train (≤10 iterations per run; rerun to continue)
+python benchmark.py --run runs/ana --out results/bench_ana      # evaluate on unseen common worlds
+python tablolar.py results/bench_ana                            # rebuild tables
+python tools/replay.py --run runs/ana --iteration 12 \
+    --condition duvarli_ruzgarli/esik_200/drone_05/hedef_010 --episode 3
+```
+
+- One global DQN for all 720 conditions (4 environments × thresholds 50/100/200/500 × 2/3/5/10/20 drones × 1–100 goals).
+- Every drone decides every step; "keep" is always available; changing a decision costs −0.02 (switch component).
+- Reward components (decomposed Q heads): visit +1, success +5, disconnect −(2 + remaining + 5), step −0.002, switch −0.02.
+- Training and benchmark worlds come from disjoint seed spaces; within each, all conditions and algorithms share the same worlds (prefix design), verified with SHA-256 fingerprints.
 
 ## 🚀 Installation
 
@@ -125,21 +133,10 @@ pytest tests/ -v
 
 ## 🎮 UI Controls
 
-The graphical interface includes:
-
-- **Simulation Parameters**: Configure UAV count, goals, simulation area size
-- **Speed Control**: Controls how many units UAVs move per simulation step
-- **Algorithm Selection**: Choose from available routing algorithms
-- **DQN Training**: The training button starts Drone DQN episodes; visiting a goal adds +1, completing all goals adds +10, and a disconnected communication graph ends the episode with -10. The DQN can keep its current role, choose another goal, or switch to a slave/relay role.
-- **Hardware Mode**: Toggle between simulation and real drone mode
-- **Visualization**: Real-time view of UAV positions and network topology
-
-### Important Notes
-
-- The `Speed` field determines how many units UAVs advance per simulation step
-- Real CoDrone hardware requires the `codrone-edu` package
-- Real DJI Tello hardware requires the `djitellopy` package
-- DQN training automatically starts a new episode after a successful or disconnected episode and saves checkpoints under `model/`. The +1 goal-visit reward starts at full value in each episode and decays with simulation steps within that episode; it resets to +1 at the next episode. The terminal +10/-10 rewards do not decay. If the existing checkpoint has incompatible network dimensions, training starts with fresh weights and saves to a UAV/goal-count-specific checkpoint, leaving the incompatible checkpoint untouched.
+- **Condition & world panel**: choose environment, threshold, drone and goal counts, train/benchmark world and index; "Dünyayı Yükle" loads it with the same generator used by training and benchmark.
+- **Modeli İzle**: runs the latest global model of a training run (`runs/<name>`) on the loaded world with ε = 0.
+- **Yapay Zeka Eğit**: starts `train.py --name <name>` as a subprocess (same code as the terminal); the stop button interrupts it safely.
+- **Algorithm Selection**, **Speed**, **Threshold**, **Hardware Mode** (Tello / CoDrone) as before.
 
 ## 🧪 Testing
 
@@ -153,7 +150,7 @@ The project includes comprehensive unit tests covering:
 Run tests with:
 
 ```bash
-python -m unittest discover tests -v
+python -m unittest discover -s tests -t . -v
 ```
 
 ## 📚 Extending the Framework

@@ -45,6 +45,10 @@ class WallConfig:
     length_min: float = 80.0
     length_max: float = 250.0
     clearance: float = 25.0  # drone/hedef/ground'a en az bu kadar uzak
+    # Duvarlar birbirini kesmez ve aralarinda en az bu kadar bosluk kalir.
+    # Bosluk > 2 * drone hizi oldugunda bir duvar boyunca kayan drone baska
+    # bir duvara takilamaz (kayma hep serbest kalir, kose/cep tuzagi olmaz).
+    min_wall_gap: float = 25.0
     canvas_width: int = 960
     canvas_height: int = 760
     regenerate_on_start: bool = True
@@ -56,6 +60,8 @@ class WallConfig:
             raise ValueError("Duvar uzunluk araligi gecersiz.")
         if self.clearance < 0:
             raise ValueError("Duvar mesafesi negatif olamaz.")
+        if self.min_wall_gap < 0:
+            raise ValueError("Duvarlar arasi bosluk negatif olamaz.")
         if self.canvas_width <= 0 or self.canvas_height <= 0:
             raise ValueError("Canvas boyutu pozitif olmali.")
 
@@ -104,6 +110,18 @@ def point_segment_distance(p: Point, a: Point, b: Point) -> float:
     t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length_sq
     t = max(0.0, min(1.0, t))
     return math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy))
+
+
+def segment_distance(p1: Point, p2: Point, q1: Point, q2: Point) -> float:
+    """Iki dogru parcasi arasindaki en kisa mesafe (kesisiyorsa 0)."""
+    if segments_intersect(p1, p2, q1, q2):
+        return 0.0
+    return min(
+        point_segment_distance(p1, q1, q2),
+        point_segment_distance(p2, q1, q2),
+        point_segment_distance(q1, p1, p2),
+        point_segment_distance(q2, p1, p2),
+    )
 
 
 def movement_blocked(walls: Sequence[Wall], start: Point, end: Point) -> bool:
@@ -222,7 +240,9 @@ def generate_walls(
     avoid_points: Sequence[Point] = (),
 ) -> List[Wall]:
     """Canvas icinde, verilen noktalara (drone, hedef, ground) en az
-    clearance uzaklikta rastgele duz duvarlar uretir."""
+    clearance uzaklikta rastgele duz duvarlar uretir. Duvarlar birbirini
+    kesmez; aralarinda en az min_wall_gap bosluk kalir. Yer bulunamayan
+    duvar (400 deneme) atlanir."""
     config.validate()
     if not config.enabled:
         return []
@@ -240,6 +260,11 @@ def generate_walls(
             if not (0.0 <= a[0] <= w and 0.0 <= b[0] <= w and 0.0 <= a[1] <= h and 0.0 <= b[1] <= h):
                 continue
             if any(point_segment_distance(p, a, b) < config.clearance for p in avoid_points):
+                continue
+            if any(
+                segment_distance(a, b, (o.x1, o.y1), (o.x2, o.y2)) < config.min_wall_gap
+                for o in walls
+            ):
                 continue
             walls.append(Wall(a[0], a[1], b[0], b[1]))
             break

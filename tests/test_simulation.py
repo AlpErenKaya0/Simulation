@@ -68,7 +68,7 @@ class SimulationArchitectureTests(unittest.TestCase):
         self.assertEqual("greedy_distance", engine.get_current_algorithm_name())
 
     def test_user_algorithm_can_run_via_stable_interface(self):
-        engine = SimulationEngine(algorithm_name="drone_dqn")
+        engine = SimulationEngine(algorithm_name="greedy_distance")
         engine.set_config_provider(lambda: SimulationConfig(target_eval_mode="single_visit"))
         engine.add_uav(0, 0)
         engine.add_goal(3, 0)

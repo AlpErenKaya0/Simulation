@@ -33,6 +33,7 @@ from simulation_core.algorithm_api import (
     GroundView,
     Position,
     RelayAssignment,
+    SimulationAlgorithm,
     SimulationContext,
     SlaveAssignment,
     UavView,
@@ -72,8 +73,13 @@ class SimulationEngine:
         # Duvarlar: algoritmaya verilmez, yalnizca hareketi engeller.
         self.wall_config: Optional[WallConfig] = None
         self.walls: List[Wall] = []
-        # Drone basina duvar dolasma durumu (uav_no -> WallFollow).
-        self._wall_follow: Dict[int, WallFollow] = {}
+        # Drone basina duvar dolasma durumu: uav_no -> (gorev anahtari, WallFollow).
+        # Gorev (rol/hedef/lider) degisince hafiza silinir; drone hapsedilmez.
+        self._wall_follow: Dict[int, tuple] = {}
+        # Olcum: drone basina duvar temasi / takilma sayaclari (bolum basinda sifirlanir).
+        self.wall_hits: Dict[int, int] = {}
+        self.wall_stalls: Dict[int, int] = {}
+        self.last_plan_changes: set = set()
 
     @property
     def goals(self) -> List[Goal]:
@@ -193,28 +199,46 @@ class SimulationEngine:
         self.walls = []
         self._wall_follow = {}
 
+    @staticmethod
+    def _task_key(uav: UAV) -> tuple:
+        """Drone'un o anki gorevi: rol + hedef + lider. Kayma hafizasi buna baglidir."""
+        return (
+            uav.state,
+            uav.target.goal_no if uav.target is not None else None,
+            uav.my_leader.uav_no if uav.my_leader is not None else None,
+        )
+
     def _step(self, uav: UAV, target_pos, move: Callable[[], None]) -> None:
         """Drone'u target_pos'a dogru bir adim ilerletir. Adim bir duvari
-        keserse (ya da drone bir duvari dolasiyorsa) normal hareket (move)
-        yerine duvar boyunca tam hizla kayar; dik carpmada da kayar. Hicbir
-        yone kayamiyorsa yerinde kalir (bkz. walls.wall_aware_step)."""
+        keserse (ya da drone ayni gorevle bir duvari dolasiyorsa) normal hareket
+        (move) yerine duvar boyunca tam hizla kayar; dik carpmada da kayar.
+        Hicbir yone kayamiyorsa yerinde kalir (bkz. walls.wall_aware_step).
+
+        Kayma hafizasi yalnizca AYNI gorev surerken kullanilir. Drone'un rolu,
+        hedefi ya da lideri degisirse hafiza silinir: yeni yol aciksa drone
+        dogrudan gider, duvar onu karsi tarafa gecene kadar tutmaz."""
         if self.walls:
             start = (uav.pos.x, uav.pos.y)
             nxt = uav.get_next_position(target_pos)
             end = (nxt.x, nxt.y)
             goal = (float(target_pos.x), float(target_pos.y))
-            follow = self._wall_follow.pop(uav.uav_no, None)
+            key = self._task_key(uav)
+            entry = self._wall_follow.pop(uav.uav_no, None)
+            follow = entry[1] if entry is not None and entry[0] == key else None
             point, follow = wall_aware_step(self.walls, start, end, goal, follow)
             if follow is not None:
-                self._wall_follow[uav.uav_no] = follow
+                self._wall_follow[uav.uav_no] = (key, follow)
             if follow is not None or point != end:
-                self._on_wall_contact(stalled=point == start)
+                self._on_wall_contact(uav, stalled=point == start)
                 uav.pos = type(uav.pos)(point[0], point[1])
                 return
         move()
 
-    def _on_wall_contact(self, stalled: bool) -> None:
-        """Duvar hareketi etkilediginde cagrilir (olcum icin kanca)."""
+    def _on_wall_contact(self, uav: UAV, stalled: bool) -> None:
+        """Duvar hareketi etkilediginde cagrilir (drone basina olcum)."""
+        self.wall_hits[uav.uav_no] = self.wall_hits.get(uav.uav_no, 0) + 1
+        if stalled:
+            self.wall_stalls[uav.uav_no] = self.wall_stalls.get(uav.uav_no, 0) + 1
 
     # ------------------------------------------------------------------ #
 
@@ -261,6 +285,8 @@ class SimulationEngine:
         ):
             self.generate_walls()
         self._wall_follow = {}
+        self.wall_hits = {}
+        self.wall_stalls = {}
         self.simulation_running = True
         self.start_time = time.time()
         self.algorithm.reset()
@@ -362,6 +388,14 @@ class SimulationEngine:
             uav.speed = float(config.uav_speed)
 
     def _apply_plan(self, plan: AlgorithmPlan) -> None:
+        before = {u.uav_no: self._task_key(u) for u in self.environment.uavs}
+        self._apply_plan_inner(plan)
+        # Olcum: bu adimda PLAN yuzunden gorevi degisen drone'lar (algoritmadan bagimsiz).
+        self.last_plan_changes = {
+            u.uav_no for u in self.environment.uavs if self._task_key(u) != before.get(u.uav_no)
+        }
+
+    def _apply_plan_inner(self, plan: AlgorithmPlan) -> None:
         if plan.clear_uav_roles:
             for uav in self.environment.uavs:
                 self._free_uav(uav)
@@ -422,38 +456,48 @@ class SimulationEngine:
 
     def _advance_uavs(self, current_time: float, config: SimulationConfig) -> None:
         base_speed = float(config.uav_speed)
+        # allow_movement'i yeniden tanimlamayan algoritmalar (DQN, Greedy) icin
+        # her drone'da baglam kurmak gereksiz: varsayilan her hareketi onaylar.
+        vetoes = (
+            type(self.algorithm).allow_movement is not SimulationAlgorithm.allow_movement
+        )
         for uav in self.environment.uavs:
-            context = self._build_context(current_time, config)
-            uav_view = context.uav_by_id(uav.uav_no)
-            if uav_view is None:
-                continue
+            if vetoes:
+                context = self._build_context(current_time, config)
+                uav_view = context.uav_by_id(uav.uav_no)
+                if uav_view is None:
+                    continue
+
+                def allowed(pos) -> bool:
+                    return self.algorithm.allow_movement(
+                        context, uav_view, Position.from_vector(pos)
+                    )
+            else:
+                def allowed(pos) -> bool:
+                    return True
 
             # Bolge etkisi yalnizca bu hareket icin uygulanir, sonra nominal
             # hiza donulur: context'teki speed alani bolge bilgisini sizdirmaz.
             uav.speed = base_speed * self._speed_factor(uav)
             # Duvar: bu adimin hareketi bir duvari keserse drone duvar boyunca
-            # kayar (bkz. _step / walls.slide_movement).
+            # kayar (bkz. _step / walls.wall_aware_step).
             try:
                 if uav.state in {"Leader", "Ground_Leader"} and uav.target is not None:
-                    target_position = Position.from_vector(uav.target.pos)
-                    if self.algorithm.allow_movement(context, uav_view, target_position):
+                    if allowed(uav.target.pos):
                         self._step(uav, uav.target.pos, uav.move_to_target)
                 elif uav.state == "Relay" and hasattr(uav, "target_position"):
-                    target_position = Position.from_vector(uav.target_position)
-                    if self.algorithm.allow_movement(context, uav_view, target_position):
+                    if allowed(uav.target_position):
                         self._step(
                             uav,
                             uav.target_position,
                             lambda: uav.move_to_position(uav.target_position),
                         )
                     elif uav.my_leader is not None:
-                        leader_position = Position.from_vector(uav.my_leader.pos)
-                        if self.algorithm.allow_movement(context, uav_view, leader_position):
+                        if allowed(uav.my_leader.pos):
                             self._step(uav, uav.my_leader.pos, uav.move_to_leader)
                 elif uav.state == "Slave" and uav.my_leader is not None:
                     if Distance.distance_between(uav, uav.my_leader) > self.environment.comm_thr * 0.8:
-                        leader_position = Position.from_vector(uav.my_leader.pos)
-                        if self.algorithm.allow_movement(context, uav_view, leader_position):
+                        if allowed(uav.my_leader.pos):
                             self._step(uav, uav.my_leader.pos, uav.move_to_leader)
             finally:
                 uav.speed = base_speed
