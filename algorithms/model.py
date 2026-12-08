@@ -33,7 +33,7 @@ from algorithms.reinforcementagent import (
     C_SWITCH, FREE, KEEP, KFREE, KINDS, KLEADER, KRELAY, KSLAVE, LEADER,
     MAX_EPISODE_STEPS, N_COMP, RELAY, ROLE_INDEX, SLAVE, AgentConfig, Features,
     Learner, ReplayBuffer, Snapshot, Transition, VirtualRoles, bottleneck_edge,
-    compute_relay_point, pairwise_distances, team_reward,
+    compute_relay_point, pairwise_distances, switch_penalty, team_reward,
 )
 from simulation_core.algorithm_api import (
     AlgorithmPlan, GoalAssignment, Position, RelayAssignment, SimulationAlgorithm,
@@ -164,10 +164,14 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
                 if g.state == "Visited" and need[j] > 0 and g.last_visited_time is not None:
                     cool[j] = max(0.0, C - (ctx.current_time - g.last_visited_time))
         speed = float(np.mean([u.speed for u in ctx.uavs])) if ctx.uavs else 1.0
+        # Diske float32 yazilan alanlar burada da float32'ye yuvarlanir: ajanin
+        # gordugu ile global ogrenicinin yeniden kurdugu ozellikler BIREBIR ayni olur.
+        pos = pos.astype(np.float32).astype(np.float64)
+        relay = relay.astype(np.float32).astype(np.float64)
         ground = (np.array([ctx.ground.position.x, ctx.ground.position.y], float)
                   if ctx.ground is not None else None)
         return Snapshot(
-            pos=pos, motion=self.motion.copy(), role=role, target=target, leader=leader,
+            pos=pos, motion=self.motion.astype(np.float32).astype(np.float64), role=role, target=target, leader=leader,
             relay=relay, t_role=self.step - self.role_since, t_switch=self.step - self.last_switch,
             goal_state=gstate, goal_pos=self.goal_pos, thr=float(ctx.comm_thr), speed=speed,
             step=self.step, max_steps=self.max_episode_steps or MAX_EPISODE_STEPS,
@@ -366,6 +370,7 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
             self.recorder.transition({
                 "drone": d, "kind": cur["kind"], "ref": cur["ref"], "action": cur["action"],
                 "start": cur["start"], "s": cur["s"], "s_next": None if done else next_packed,
+                "limit": int(self.max_episode_steps or MAX_EPISODE_STEPS),
                 "reward": cur["R"].astype(np.float32), "discount": float(cur["disc"]), "done": done,
             })
         self.open.pop(d, None)
@@ -417,9 +422,10 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
         success = remaining == 0 and not disconnected
 
         limit = self.max_episode_steps or MAX_EPISODE_STEPS
-        r = team_reward(cfg, new_visits, remaining, disconnected, success, steps_left=limit - self.step)
+        r = team_reward(cfg, new_visits, remaining, disconnected, success, steps_left=limit - self.step,
+                        total_visits=K * len(next_context.goals), limit=limit)
         self.episode_reward += r
-        sw = -cfg.switch_cost
+        sw = -switch_penalty(cfg, limit)
         self.episode_reward[C_SWITCH] += sw * len(self.changed_now)
         for d, cur in self.open.items():
             cur["R"] += cur["disc"] * r

@@ -32,7 +32,7 @@ import numpy as np
 
 from algorithms.reinforcementagent import (
     C_DISCONNECT, C_STEP, C_SUCCESS, C_SWITCH, C_VISIT, MARGIN_ALARM_RATIO, N_COMP,
-    AgentConfig, bottleneck_edge, pairwise_distances, team_reward,
+    AgentConfig, bottleneck_edge, pairwise_distances, switch_penalty, team_reward,
 )
 from experiments.conditions import Condition
 from experiments.timeout import HARD_CAP, episode_limit
@@ -159,8 +159,9 @@ def run_episode(
 
         n_changes = len(getattr(engine, "last_plan_changes", ()))
         changes += n_changes
-        R += team_reward(cfg, new_visits, remaining, disconnected, success, steps_left=limit - steps)
-        R[C_SWITCH] -= cfg.switch_cost * n_changes
+        R += team_reward(cfg, new_visits, remaining, disconnected, success, steps_left=limit - steps,
+                         total_visits=total_needed, limit=limit)
+        R[C_SWITCH] -= switch_penalty(cfg, limit) * n_changes
 
         if disconnected:
             end = "network_disconnected"

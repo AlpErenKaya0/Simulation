@@ -169,8 +169,10 @@ class RecordAndReplay(unittest.TestCase):
         run(eng)
         R = alg.last_episode["reward"]
         self.assertEqual(R.shape, (N_COMP,))
-        # degisim bileseni = -switch_cost x karar degisikligi sayisi
-        self.assertAlmostEqual(R[4], -CFG.switch_cost * alg.last_episode["decision_changes"], places=6)
+        # degisim bileseni = -switch_penalty(L) x karar degisikligi sayisi
+        from algorithms.reinforcementagent import switch_penalty
+        self.assertAlmostEqual(R[4], -switch_penalty(CFG, alg.max_episode_steps) * alg.last_episode["decision_changes"],
+                               places=6)
         self.assertEqual(alg.last_episode["decision_changes"], len(rec.decisions))
         # her gecis ya bootstrap'li ya da terminal
         for t in rec.transitions:

@@ -55,12 +55,13 @@ def main() -> None:
     ap.add_argument("--hidden", type=int, default=AgentConfig.hidden)
     ap.add_argument("--enc-layers", type=int, default=AgentConfig.enc_layers)
     ap.add_argument("--head-layers", type=int, default=AgentConfig.head_layers)
-    ap.add_argument("--switch-cost", type=float, default=AgentConfig.switch_cost)
+    ap.add_argument("--switch-steps", type=float, default=AgentConfig.switch_steps,
+                    help="bir karar degisikliginin maliyeti, adim cinsinden (D24)")
     add_grid_arguments(ap)
     a = ap.parse_args()
 
     agent = AgentConfig(hidden=a.hidden, enc_layers=a.enc_layers, head_layers=a.head_layers,
-                        switch_cost=a.switch_cost)
+                        switch_steps=a.switch_steps)
     tcfg = TrainerConfig(
         name=a.name, seed=a.seed, master_seed=a.master_seed, envs=a.envs, visits=a.visits,
         grounds=a.grounds, thresholds=a.thresholds,

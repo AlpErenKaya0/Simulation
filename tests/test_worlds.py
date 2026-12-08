@@ -242,9 +242,12 @@ class TimeoutTests(unittest.TestCase):
         cfg = AgentConfig()
         for left in (0, 10, 500, 20000):
             for remaining in (0, 1, 50):
-                disc = team_reward(cfg, 0, remaining, True, False, steps_left=left).sum()
-                wait = -cfg.step_cost * (left + 1)        # zaman asimina kadar bekle, ziyaret yok
+                L = max(left, 1) + 100
+                disc = team_reward(cfg, 0, remaining, True, False, steps_left=left,
+                                   total_visits=100, limit=L).sum()
+                wait = -cfg.step_cost * (left + 1) / L     # zaman asimina kadar bekle, ziyaret yok
                 self.assertLess(disc, wait)
+                self.assertGreaterEqual(disc, -3.5 - 1e-9)    # olcek sinirli (D24)
 
     def test_budget_cut_exact_and_bootstrapped(self):
         from algorithms.model import DroneDQNAlgorithm
@@ -265,3 +268,18 @@ class TimeoutTests(unittest.TestCase):
         self.assertEqual(row["cut"], 1)
         self.assertTrue(rec.t and all(not t["done"] for t in rec.t))      # kesme terminal degil
         self.assertEqual(row["success"] + row["disconnect"] + row["timeout"] + row["cut"], 1)
+
+
+class GoalInvariantTests(unittest.TestCase):
+    def test_no_double_or_cooling_assignment(self):
+        from simulation_core.algorithm_api import AlgorithmPlan, GoalAssignment
+        eng = SimulationEngine(comm_thr=1000)
+        eng.add_uav(100, 100); eng.add_uav(110, 100); eng.add_goal(300, 100)
+        eng._apply_plan(AlgorithmPlan(goal_assignments=(GoalAssignment(uav_id=1, goal_id=1),
+                                                        GoalAssignment(uav_id=2, goal_id=1))))
+        self.assertIs(eng.uavs[0].target, eng.goals[0])
+        self.assertIsNone(eng.uavs[1].target)               # ikinci lider reddedildi
+        eng.goals[0].state = "Visited"
+        eng.uavs[0].target = None
+        eng._apply_plan(AlgorithmPlan(goal_assignments=(GoalAssignment(uav_id=2, goal_id=1),)))
+        self.assertIsNone(eng.uavs[1].target)               # beklemedeki hedefe atama yok

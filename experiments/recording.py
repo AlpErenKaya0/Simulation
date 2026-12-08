@@ -97,6 +97,7 @@ def save_transitions(path: str, trans: List[Dict]) -> None:
         "done": np.array([t["done"] for t in trans], bool),
         "world_index": np.array([t["world_index"] for t in trans], np.int32),
         "episode": np.array([t["episode"] for t in trans], np.int32),
+        "limit": np.array([t.get("limit", 0) for t in trans], np.int32),
     }
     for f in SNAP_FIELDS:
         out["s_" + f] = np.stack([np.asarray(t["s"][f]) for t in trans])

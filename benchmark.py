@@ -134,7 +134,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Ortak dunyali benchmark (mimari v2)")
     ap.add_argument("--run", nargs="+", default=[], help="egitim kosulari (runs/<isim> ...); her biri bir tohum")
     ap.add_argument("--model-iteration", type=int, default=None, help="varsayilan: son model (latest.pt)")
-    ap.add_argument("--algorithms", nargs="+", default=["dqn", *BASELINES])
+    # Varsayilan: DQN tohumlari + Greedy. Baglanti-korumali (connectivity_current) kullanici
+    # karariyla (9 Aralik 2026) tablolara alinmiyor; istenirse --algorithms ile eklenebilir.
+    ap.add_argument("--algorithms", nargs="+", default=["dqn", "greedy_distance"])
     ap.add_argument("--episodes", type=int, default=200, help="HER kosul ve algoritma icin bolum sayisi")
     ap.add_argument("--chunk", type=int, default=25)
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) - 2))
@@ -160,9 +162,18 @@ def main() -> None:
 
     from experiments import timeout as T
 
-    cfg: Dict = {"master_seed": a.master_seed, "max_steps": a.max_steps or DEFAULT_MAX_STEPS, "agent": None,
+    from algorithms.reinforcementagent import AgentConfig
+    from experiments import conditions as CND
+    from simulation_core import worlds as WLD
+
+    code = code_version()
+    cfg: Dict = {"master_seed": a.master_seed, "max_steps": a.max_steps or DEFAULT_MAX_STEPS,
+                 "agent": AgentConfig().to_dict(), "episodes": a.episodes,
+                 "task": {"revisit_visits": CND.REVISIT_VISITS, "revisit_cooldown": CND.REVISIT_COOLDOWN,
+                          "ground_reach": CND.GROUND_REACH, "world_ground_reach": WLD.GROUND_REACH},
+                 "code_lock": {"git_commit": code.get("git_commit"), "dirty_sha256": code.get("dirty_sha256")},
                  "timeout_rule": {"kappa": T.KAPPA, "margin": T.MARGIN, "hard_cap": a.max_steps or DEFAULT_MAX_STEPS},
-                 "models": {}, "code": code_version(), "environment": environment_info()}
+                 "models": {}, "code": code, "environment": environment_info()}
     algorithms = [x for x in a.algorithms if x != "dqn"]
     if "dqn" in a.algorithms:
         if not a.run:
@@ -183,9 +194,9 @@ def main() -> None:
             name = f"dqn_s{int(run_cfg.get('seed', 0))}"
             if name in cfg["models"]:
                 sys.exit(f"Ayni tohumlu iki kosu verildi: {name}")
-            if cfg["agent"] is not None and cfg["agent"] != run_cfg["agent"]:
+            if dqn_algos and cfg["agent"] != run_cfg["agent"]:
                 sys.exit("Kosularin ajan yapilandirmasi farkli; ayni benchmark'ta karsilastirilamaz.")
-            cfg["agent"] = run_cfg["agent"]
+            cfg["agent"] = run_cfg["agent"]           # odul tanimi egitimdeki ile ayni
             run_steps.add(int(run_cfg["max_steps"]))
             cfg["models"][name] = {"model_path": os.path.abspath(mp), "model_sha256": file_sha256(mp),
                                    "model_iteration": extra.get("iteration"), "run": os.path.abspath(run),
@@ -198,7 +209,9 @@ def main() -> None:
 
     old = read_json(lock_path)
     if old is not None:
-        diff = [k for k in ("master_seed", "max_steps", "timeout_rule") if old.get(k) != cfg.get(k)]
+        # Kilit: protokol, odul tanimi, gorev sabitleri, bolum sayisi ve KOD surumu.
+        diff = [k for k in ("master_seed", "max_steps", "timeout_rule", "agent", "task", "episodes", "code_lock")
+                if old.get(k) != cfg.get(k)]
         for name, m in cfg["models"].items():
             o = (old.get("models") or {}).get(name)
             if o is not None and o.get("model_sha256") != m["model_sha256"]:

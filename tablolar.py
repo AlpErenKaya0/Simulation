@@ -142,21 +142,25 @@ def verify(data) -> Tuple[bool, str]:
     world = defaultdict(set)
     layout = defaultdict(set)
     goals = defaultdict(set)
+    limits = defaultdict(set)
     for (key, _), d in data.items():
         c = Condition.from_key(key)
-        for e, w, l, g in zip(d["episode"], d["world_hash"], d["layout_hash"], d["goal_hash"]):
+        for e, w, l, g, m in zip(d["episode"], d["world_hash"], d["layout_hash"], d["goal_hash"], d["max_steps"]):
             world[int(e)].add(w)
             layout[(c.thr, int(e))].add(l)
             goals[(c.ground, c.uavs, c.thr, int(e))].add(g)
+            limits[(key, int(e))].add(int(m))           # ayni bolumde tum algoritmalara ayni sinir
     bad_w = [e for e, h in world.items() if len(h) != 1]
     bad_l = [k for k, h in layout.items() if len(h) != 1]
     bad_g = [k for k, h in goals.items() if len(h) != 1]
+    bad_m = [k for k, h in limits.items() if len(h) != 1]
     eps = {frozenset(map(int, d["episode"])) for d in data.values()}
-    ok = not bad_w and not bad_l and not bad_g and len(eps) == 1
+    ok = not bad_w and not bad_l and not bad_g and not bad_m and len(eps) == 1
     msg = (f"{len(world)} dünya × {len(data)} hücre: "
            + ("**tüm hücreler aynı dünyaları, aynı eşikte aynı drone yerleşimini, aynı (ground, drone, eşik) "
               "için aynı hedef yerleşimini kullandı ✓**" if ok else
-              f"**UYUMSUZLUK ✗** dünya {bad_w[:5]}, yerleşim {bad_l[:5]}, hedef {bad_g[:5]}, bölüm kümeleri {len(eps)}"))
+              f"**UYUMSUZLUK ✗** dünya {bad_w[:5]}, yerleşim {bad_l[:5]}, hedef {bad_g[:5]}, "
+              f"zaman sınırı {bad_m[:5]}, bölüm kümeleri {len(eps)}"))
     return ok, msg
 
 
@@ -255,7 +259,37 @@ OVER = (("success", "Başarı %", 100), ("disconnect", "Kopma %", 100), ("timeou
         ("coverage", "Kapsama %", 100), ("throughput", "Hedef/100 adım", 1), ("reward_total", "Ödül", 1))
 
 
-def build_tables(out: str) -> None:
+def seed_level_tests(summ: Dict, conds, seeds: Sequence[str], algos: Sequence[str]) -> List[Dict]:
+    """BIRINCIL test (tohum duzeyinde): birim = kosul. Her kosulda DQN'in tohum
+    ortalamasi ile taban algoritma farki; kosullar uzerinde Wilcoxon isaretli sira.
+    Boylece egitimin rastlantisi (tohum) ortalamaya girer; bolumler tekrar sayilmaz."""
+    rows = []
+    others = [a for a in algos if not a.startswith("dqn")]
+    groups = [("(tümü)", lambda c: True)] + [(e, (lambda e: lambda c: c.env == e)(e)) for e in ENVS]
+    for b in others:
+        for gname, sel in groups:
+            for metric in ("success", "coverage"):
+                d = []
+                for c in conds:
+                    if not sel(c) or (c.key, b) not in summ:
+                        continue
+                    sv = [summ[(c.key, s)][metric] for s in seeds if (c.key, s) in summ]
+                    if len(sv) == len(seeds):
+                        d.append(float(np.mean(sv)) - summ[(c.key, b)][metric])
+                if not d:
+                    continue
+                d = np.array(d)
+                w = wilcoxon_rb(d, np.zeros_like(d))
+                rows.append({"baseline": b, "group": gname, "metric": metric, "n_conditions": len(d),
+                             "mean_diff": float(d.mean()), "median_diff": float(np.median(d)),
+                             "better": int((d > 0).sum()), "worse": int((d < 0).sum()),
+                             "p": w["p"], "rbc": w["rbc"]})
+    for r, v in zip(rows, holm([r["p"] for r in rows])):
+        r["p_holm"] = v
+    return rows
+
+
+def build_tables(out: str, force: bool = False) -> None:
     data = load(out)
     if not data:
         print("Sonuc yok.")
@@ -264,10 +298,17 @@ def build_tables(out: str) -> None:
     summ = {k: summarize(d) for k, d in data.items()}
     summ.update(seed_mean(summ))
     ok, vmsg = verify(data)
+    if not ok and not force:
+        print("DOGRULAMA BASARISIZ: " + vmsg)
+        print("Tablolar uretilmedi (hucreler ayni dunya/sinir uzerinde degil). Bilerek uretmek icin: "
+              "python tablolar.py <klasor> --force")
+        return
     algos = _algo_sort({a for _, a in summ})
     seeds = [a for a in algos if _is_seed(a)]
     refs = seeds or (["dqn"] if "dqn" in algos else [algos[0]])
     tests = paired(data, refs)
+    seed_tests = seed_level_tests(summ, sorted({Condition.from_key(k) for k, _ in data}), seeds, algos) \
+        if len(seeds) >= 2 else []
     tdir = ensure_dir(os.path.join(out, "tablolar"))
     conds = sorted({Condition.from_key(k) for k, _ in data})
     ns = sorted({int(s["n"]) for s in summ.values()})
@@ -373,8 +414,24 @@ def build_tables(out: str) -> None:
         h, r = marginal(attr, vals, fn)
         md += [f"## {title}", "", _md(h, r), ""]
         tex.append(_tex(f"{title} (koşulların eşit ağırlıklı ortalaması, N={n_txt})", h, r))
+    if seed_tests:
+        md += ["## Birincil test: tohum düzeyinde (birim = koşul)", "",
+               f"Her koşulda DQN'in {len(seeds)} tohumunun ortalaması ile taban algoritma arasındaki fark; "
+               "koşullar üzerinde Wilcoxon işaretli sıra testi, Holm düzeltmesi (bu tablonun tüm satırları bir aile). "
+               "Eğitimin rastlantısı (tohum) ortalamaya girer; aynı bölümler tekrar sayılmaz.", "",
+               _md(["Taban", "Grup", "Metrik", "Koşul", "Ort. fark (pp)", "Daha iyi / kötü", "p (Holm)", "r"],
+                   [[label(r["baseline"]), ENV_LABELS.get(r["group"], r["group"]), r["metric"], str(r["n_conditions"]),
+                     f"{100 * r['mean_diff']:+.1f}", f"{r['better']} / {r['worse']}", _p(r["p_holm"]),
+                     _f(r["rbc"], 2)] for r in seed_tests]), ""]
+        with open(os.path.join(tdir, "testler_tohum.csv"), "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(seed_tests[0]))
+            w.writeheader()
+            w.writerows(seed_tests)
     if tests:
-        md += ["## Eşleştirilmiş testlerin özeti (Holm sonrası p < 0.05)", ""]
+        md += ["## Eşleştirilmiş testlerin özeti (ikincil: tohum başına, Holm sonrası p < 0.05)", "",
+               "Her tohum ayrı bir model olarak, aynı dünyalar üzerinde bölüm düzeyinde test edilir. Holm ailesi: "
+               "bir metrik için tüm koşullar × tohumlar × taban algoritmalar. Tohum sayısı kadar tekrar içerir; "
+               "birincil sonuç yukarıdaki tohum düzeyindeki testtir.", ""]
         hdr = ["Ortam", "Karşılaştırma", "Başarı: daha iyi / daha kötü / fark yok", "Kapsama: daha iyi / daha kötü / fark yok"]
         rows = []
         for e in [e for e in ENVS if any(t["env"] == e for t in tests)] + ["(tümü)"]:
@@ -418,6 +475,7 @@ def build_tables(out: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("kullanim: python tablolar.py <benchmark cikti klasoru>")
-    build_tables(sys.argv[1])
+    args = [a for a in sys.argv[1:] if a != "--force"]
+    if len(args) != 1:
+        sys.exit("kullanim: python tablolar.py <benchmark cikti klasoru> [--force]")
+    build_tables(args[0], force="--force" in sys.argv)

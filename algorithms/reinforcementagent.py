@@ -38,7 +38,7 @@ import torch.nn.functional as F
 # Yapilandirma                                                           #
 # ====================================================================== #
 
-OBSERVATION_VERSION = 10
+OBSERVATION_VERSION = 11
 
 ROLES = ("Free", "Leader", "Slave", "Relay")
 ROLE_INDEX = {r: i for i, r in enumerate(ROLES)}
@@ -86,15 +86,24 @@ class AgentConfig:
     batch_size: int = 64
     tau: float = 0.005            # Polyak
     grad_clip: float = 10.0
-    # Odul (D7)
+    # Odul (D7, D24): GOREVE GORE NORMALIZE. V = gereken toplam ziyaret,
+    # L = bolumun zaman siniri. Tum kosullarda ayni olcek:
+    #   ziyaret  : reward_visit * (yeni ziyaret / V)   (gorevin tamami = reward_visit)
+    #   basari   : reward_success
+    #   adim     : -step_cost / L                       (sinirin tamami = step_cost)
+    #   degisim  : -switch_steps * step_cost / L        (bir degisim = switch_steps adim)
+    #   kopma    : -(disconnect_base + reward_visit * kalan/V + reward_success
+    #                + step_cost * kalan_adim / L)
     reward_visit: float = 1.0
-    reward_success: float = 5.0
-    step_cost: float = 0.002
-    disconnect_base: float = 2.0
-    switch_cost: float = 0.02
+    reward_success: float = 1.0
+    step_cost: float = 0.5
+    disconnect_base: float = 1.0
+    switch_steps: float = 10.0
     # Karar ve kesif
     keep_chunk: int = 10          # "keep" gecisleri en fazla bu kadar adimda bir kapanir
-    explore_keep_prob: float = 0.95
+    # Kesifte "koru" olasiligi: 0.99 -> rastgele degisiklikler arasi ortalama
+    # 100 adim; lider hedefine varabilir (0.95'te ~20 adim, ziyaret neredeyse yoktu).
+    explore_keep_prob: float = 0.99
     # Kume kodlayicilari (D20): tum hedefler / tum drone'lar
     set_hidden: int = 128
     set_layers: int = 2
@@ -125,22 +134,31 @@ class AgentConfig:
 # Odul                                                                   #
 # ====================================================================== #
 
+def switch_penalty(cfg: AgentConfig, limit: int) -> float:
+    """Bir karar degisikliginin maliyeti (pozitif sayi): switch_steps adimlik sure."""
+    return cfg.switch_steps * cfg.step_cost / max(int(limit), 1)
+
+
 def team_reward(cfg: AgentConfig, new_visits: int, remaining: int,
-                disconnected: bool, success: bool, steps_left: int = 0) -> np.ndarray:
+                disconnected: bool, success: bool, steps_left: int = 0,
+                total_visits: int = 1, limit: int = 1) -> np.ndarray:
     """Bir adimin TAKIM odul bilesenleri (degisim bileseni drone basina ayri).
 
-    Kopma cezasi = taban + kalan ziyaretlerin odulu + basari odulu + KALAN
-    SURENIN adim cezasi (steps_left = bolum siniri - simdiki adim). Boylece
-    kopmak, zaman asimina kadar beklemekten HICBIR durumda daha ucuz degildir
-    (erken kopma adim cezasindan kacis yolu olamaz)."""
+    Gorevin buyuklugune gore normalize (D24): ziyaretler V'ye, sure L'ye bolunur;
+    her kosulda gorevin tamami ayni olcektedir (en kotu kopma ~ -3.5).
+    Kopma cezasi = taban + kaybedilen ziyaret payi + basari + KALAN SURENIN adim
+    cezasi; boylece kopmak, zaman asimina kadar beklemekten HICBIR durumda
+    daha ucuz degildir (erken kopma adim cezasindan kacis yolu olamaz)."""
     if new_visits < 0 or remaining < 0:
         raise ValueError("new_visits ve remaining negatif olamaz.")
+    V = max(int(total_visits), 1)
+    L = max(int(limit), 1)
     r = np.zeros(N_COMP, dtype=np.float64)
-    r[C_STEP] = -cfg.step_cost
-    r[C_VISIT] = cfg.reward_visit * new_visits
+    r[C_STEP] = -cfg.step_cost / L
+    r[C_VISIT] = cfg.reward_visit * new_visits / V
     if disconnected:
-        r[C_DISCONNECT] = -(cfg.disconnect_base + cfg.reward_visit * remaining + cfg.reward_success
-                            + cfg.step_cost * max(0, int(steps_left)))
+        r[C_DISCONNECT] = -(cfg.disconnect_base + cfg.reward_visit * remaining / V + cfg.reward_success
+                            + cfg.step_cost * max(0, int(steps_left)) / L)
     elif success:
         r[C_SUCCESS] = cfg.reward_success
     return r

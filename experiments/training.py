@@ -36,6 +36,7 @@ ve "tamamlandi" isaretidir. Ayni komut kaldigi yerden devam eder.
 from __future__ import annotations
 
 import hashlib
+from collections import OrderedDict
 import json
 import math
 import os
@@ -94,12 +95,17 @@ class TrainerConfig:
     budget_scale: float = 0.0               # beta; 0 -> kalibrasyonla belirlenir (D23)
     global_updates: int = 0                 # 0 -> kalibrasyonla belirlenir
     steps_min: int = 1000                   # cok kucuk gorevler icin taban (veri miktari)
-    episodes_max: int = 200
+    episodes_max: int = 2000                # yalnizca guvenlik; butceyi pratikte sinirlamaz
     global_updates_min: int = 300
     global_updates_max: int = 40000
     global_batch: int = 256
     global_threads: int = 4                 # sabit: sonuc isci sayisina bagli olmasin
     calibration: Dict = field(default_factory=dict)
+    # Iterasyon 0'dan sonra BIR KEZ gercek sureye gore duzeltme (D23). Sonra sabit.
+    budget_scale_first: float = 0.0         # iterasyon 0'da kullanilan beta (0: budget_scale)
+    global_updates_first: int = 0
+    rebalanced: bool = False
+    rebalance: Dict = field(default_factory=dict)
     # veri
     trans_cap: int = 600
     replay_window: int = 3
@@ -269,17 +275,31 @@ def _feat_init() -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
-def _world_layout(index: int, master: int, cond: Condition, hard_cap: int):
-    """(kosulun hedef konumlari, ground konumu ya da None, bolum siniri) — onbellekli."""
-    key = (index, master, cond.key, hard_cap)
-    if key not in _GOALS:
-        if len(_GOALS) > 20000:
-            _GOALS.clear()
+_WORLDS: "OrderedDict[Tuple[int, int], object]" = OrderedDict()
+WORLD_CACHE = 256
+
+
+def _world(index: int, master: int):
+    """Isci icinde dunya onbellegi (LRU). Dunya kendi yerlesimlerini de onbellekler."""
+    key = (index, master)
+    w = _WORLDS.get(key)
+    if w is None:
         w = build_world("train", index, master)
-        _GOALS[key] = (np.asarray(w.goal_layout(cond.uavs, cond.thr, cond.has_ground), float),
-                       np.asarray(w.center, float) if cond.has_ground else None,
-                       episode_limit(w, cond, hard_cap)[0])
-    return _GOALS[key]
+        _WORLDS[key] = w
+        if len(_WORLDS) > WORLD_CACHE:
+            _WORLDS.popitem(last=False)
+    else:
+        _WORLDS.move_to_end(key)
+    return w
+
+
+def _world_layout(index: int, master: int, cond: Condition, hard_cap: int, limit: int = 0):
+    """(kosulun hedef konumlari, ground konumu ya da None, bolum siniri).
+    limit gecisle birlikte kaydedildiyse yeniden hesaplanmaz."""
+    w = _world(index, master)
+    goals = np.asarray(w.goal_layout(cond.uavs, cond.thr, cond.has_ground), float)
+    ground = np.asarray(w.center, float) if cond.has_ground else None
+    return goals, ground, (int(limit) if limit > 0 else episode_limit(w, cond, hard_cap)[0])
 
 
 def featurize(samples: List[Dict], agent_d: Dict, max_steps: int, master: int) -> List[Transition]:
@@ -289,7 +309,7 @@ def featurize(samples: List[Dict], agent_d: Dict, max_steps: int, master: int) -
     out: List[Transition] = []
     for s in samples:
         cond = Condition.from_key(s["cond"])
-        goals, ground, limit = _world_layout(s["world_index"], master, cond, max_steps)
+        goals, ground, limit = _world_layout(s["world_index"], master, cond, max_steps, s.get("limit", 0))
         gp = goals[: cond.goals]
 
         def build(packed):
@@ -350,7 +370,8 @@ class TransitionPool:
             arr = self.by_cond[key][part]
             out.append({
                 "cond": key,
-                "world_index": int(arr["world_index"][i]), "drone": int(arr["drone"][i]),
+                "world_index": int(arr["world_index"][i]),
+                "limit": int(arr["limit"][i]) if "limit" in arr else 0, "drone": int(arr["drone"][i]),
                 "kind": int(arr["kind"][i]), "ref": int(arr["ref"][i]),
                 "reward": arr["reward"][i], "discount": float(arr["discount"][i]),
                 "done": bool(arr["done"][i]),
@@ -394,13 +415,9 @@ def global_phase(paths: RunPaths, tcfg: TrainerConfig, t: int, updates: int, log
             if time.time() - last > 120:
                 last = time.time()
                 log(f"  global: {u + 1}/{updates} guncelleme, kayip {np.mean(losses[-200:]):.4f}")
-    extra = {"iteration": t, "updates_total": learner.updates}
-    save_checkpoint(paths.model(t), learner, extra, with_optimizer=False)   # gecmis: yalnizca agirliklar
-    save_checkpoint(paths.latest + ".new", learner, extra)                   # devam icin: optimizer dahil
-    os.replace(paths.latest + ".new", paths.latest)
     seconds = time.perf_counter() - t0
     comp_m = np.mean(np.stack(comp), 0) if comp else np.zeros(5)
-    return {
+    g = {
         "updates": updates, "seconds": seconds, "train_seconds": t_train,
         "seconds_per_update": seconds / max(updates, 1), "transitions": pool_data.total,
         "loss_mean": float(np.mean(losses)) if losses else float("nan"),
@@ -408,6 +425,13 @@ def global_phase(paths: RunPaths, tcfg: TrainerConfig, t: int, updates: int, log
         **{f"loss_{n}": float(v) for n, v in zip(("visit", "success", "disconnect", "step", "switch"), comp_m)},
         "weights_sha256": _weights_hash(learner),
     }
+    # Ozet checkpoint'in icinde: latest.pt degistirildikten sonra global.json yazilmadan
+    # kesinti olursa devam, guncellemeyi IKINCI KEZ uygulamaz (bkz. train()).
+    extra = {"iteration": t, "updates_total": learner.updates, "global": g}
+    save_checkpoint(paths.model(t), learner, extra, with_optimizer=False)   # gecmis: yalnizca agirliklar
+    save_checkpoint(paths.latest + ".new", learner, extra)                   # devam icin: optimizer dahil
+    os.replace(paths.latest + ".new", paths.latest)
+    return g
 
 
 def _weights_hash(learner: Learner) -> str:
@@ -495,12 +519,41 @@ def condition_budget(cond: Condition, scale: float, tcfg: "TrainerConfig") -> in
 
 def _plan_iteration(tcfg: TrainerConfig, t: int) -> Dict:
     """Iterasyon plani YALNIZCA config'ten turetilir (sureye bagli karar yok, D21)."""
-    return {"iteration": t, "budget_scale": float(tcfg.budget_scale),
-            "global_updates": int(tcfg.global_updates), "epsilon": tcfg.epsilon(t),
+    first = t == 0 and tcfg.budget_scale_first > 0
+    return {"iteration": t,
+            "budget_scale": float(tcfg.budget_scale_first if first else tcfg.budget_scale),
+            "global_updates": int(tcfg.global_updates_first if (t == 0 and tcfg.global_updates_first > 0)
+                                  else tcfg.global_updates),
+            "epsilon": tcfg.epsilon(t),
             "planned_at": time.strftime("%Y-%m-%d %H:%M:%S")}
 
 
 CALIB_STEPS = 1500
+
+
+def _rebalance(tcfg: TrainerConfig, plan: Dict, worker_seconds: float, g: Dict, log) -> None:
+    """Iterasyon 0'in GERCEK suresine gore beta ve global guncelleme sayisini BIR KEZ
+    duzeltir (on kalibrasyon ~2 kat yaniliyordu: ε, yerel ogrenme isinmasi, kisa
+    bolumler, kesilmeyen ilk bolum). Yeni degerler config.json'a yazilir; sonraki
+    tum iterasyonlar bunlari kullanir. Ayni config ile egitim yine birebir tekrarlanir."""
+    budget = tcfg.iteration_hours * 3600.0
+    target_collect = budget * (1.0 - tcfg.global_share) * tcfg.workers
+    beta0, g0 = float(plan["budget_scale"]), int(plan["global_updates"])
+    ratio = target_collect / max(worker_seconds, 1e-6)
+    beta1 = round(beta0 * ratio, 3)
+    spu = float(g.get("seconds_per_update") or 0) or 1.0
+    g1 = int(round(budget * tcfg.global_share / spu, -2))
+    g1 = max(tcfg.global_updates_min, min(tcfg.global_updates_max, g1))
+    tcfg.budget_scale_first, tcfg.global_updates_first = beta0, g0
+    tcfg.budget_scale, tcfg.global_updates = beta1, g1
+    tcfg.rebalanced = True
+    tcfg.rebalance = {"iteration0_worker_hours": round(worker_seconds / 3600, 2),
+                      "target_worker_hours": round(target_collect / 3600, 2),
+                      "seconds_per_update": round(spu, 4), "beta0": beta0, "beta1": beta1,
+                      "global_updates0": g0, "global_updates1": g1,
+                      "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    log(f"Butce gercek sureye gore BIR KEZ duzeltildi: beta {beta0} -> {beta1}, global guncelleme "
+        f"{g0} -> {g1} (iterasyon 0: {worker_seconds / 3600 / tcfg.workers:.2f} sa toplama). Artik sabit.")
 
 
 def calibrate(tcfg: TrainerConfig, runs_dir: str, log) -> Dict:
@@ -697,7 +750,12 @@ def train(tcfg: TrainerConfig, runs_dir: str = "runs") -> None:
             gpath = paths.it(t, "global.json")
             g = read_json(gpath)
             if g is None:
-                g = global_phase(paths, tcfg, t, plan["global_updates"], log)
+                _, ex = load_checkpoint(paths.latest, with_optimizer=False)
+                if ex.get("iteration") == t and ex.get("global"):
+                    g = ex["global"]           # guncelleme zaten uygulanmis (kesinti), tekrar etme
+                    log("  global: bu iterasyonun guncellemesi zaten uygulanmis; ozet checkpoint'ten alindi.")
+                else:
+                    g = global_phase(paths, tcfg, t, plan["global_updates"], log)
                 write_json(gpath, g)
             log(f"  global: {g['updates']} guncelleme, {g['seconds'] / 60:.1f} dk, kayip {g['loss_mean']:.4f}")
             # Pencereden cikan iterasyonun gecisleri artik kullanilmaz (karar kaydindan
@@ -725,6 +783,9 @@ def train(tcfg: TrainerConfig, runs_dir: str = "runs") -> None:
             }]
             state["completed_iterations"] = t + 1
             write_json(paths.state, state)
+            if t == 0 and not tcfg.rebalanced:
+                _rebalance(tcfg, plan, worker_seconds, g, log)
+                write_json(paths.config, asdict(tcfg))
             h = state["history"][-1]
             log(f"=== Iterasyon {t} bitti: basari %{_pct(h['success'])}, kapsama %{_pct(h['coverage'])}, "
                 f"sure {h['wall_seconds'] / 3600:.2f} sa ===")

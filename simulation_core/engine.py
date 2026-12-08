@@ -236,6 +236,19 @@ class SimulationEngine:
                 return
         move()
 
+    def _peek_step(self, uav: UAV, target_pos):
+        """_step'in bu adimda drone'u goturecegi nokta; yan etkisiz (veto icin)."""
+        nxt = uav.get_next_position(target_pos)
+        if not self.walls:
+            return nxt
+        start = (uav.pos.x, uav.pos.y)
+        key = self._task_key(uav)
+        entry = self._wall_follow.get(uav.uav_no)
+        follow = entry[1] if entry is not None and entry[0] == key else None
+        point, _ = wall_aware_step(self.walls, start, (nxt.x, nxt.y),
+                                   (float(target_pos.x), float(target_pos.y)), follow)
+        return type(uav.pos)(point[0], point[1])
+
     def _on_wall_contact(self, uav: UAV, stalled: bool) -> None:
         """Duvar hareketi etkilediginde cagrilir (drone basina olcum)."""
         self.wall_hits[uav.uav_no] = self.wall_hits.get(uav.uav_no, 0) + 1
@@ -452,6 +465,12 @@ class SimulationEngine:
         goal = self._get_goal(assignment.goal_id)
         if uav is None or goal is None:
             return
+        # Degismez kural: ziyaret edilmis / beklemedeki hedefe ya da baska bir
+        # liderin hedefine atama yapilmaz (iki lider ayni hedefte cift ziyaret sayardi).
+        if goal.state == "Visited" or any(
+            o is not uav and o.target is goal for o in self.environment.uavs
+        ):
+            return
         self._free_uav(uav)
         self._free_goal(goal)
         uav.state = assignment.role
@@ -493,9 +512,11 @@ class SimulationEngine:
                 if uav_view is None:
                     continue
 
-                def allowed(pos) -> bool:
+                def allowed(pos, uav=uav, context=context, uav_view=uav_view) -> bool:
+                    # Veto, drone'un GERCEKTEN gidecegi noktayi denetler (duvar boyunca
+                    # kayma ve ruzgar dahil); duz cizgi adimini degil.
                     return self.algorithm.allow_movement(
-                        context, uav_view, Position.from_vector(pos)
+                        context, uav_view, Position.from_vector(self._peek_step(uav, pos))
                     )
             else:
                 def allowed(pos) -> bool:
