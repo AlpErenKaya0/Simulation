@@ -1,0 +1,114 @@
+{
+  "agent": {
+    "batch_size": 64,
+    "disconnect_base": 1.0,
+    "enc_layers": 2,
+    "explore_keep_prob": 0.99,
+    "gamma": 0.995,
+    "grad_clip": 10.0,
+    "head_hidden": 128,
+    "head_layers": 2,
+    "hidden": 256,
+    "k_goals": 8,
+    "k_uavs": 6,
+    "keep_chunk": 10,
+    "lr": 0.0003,
+    "max_goal_candidates": 0,
+    "obs_version": 11,
+    "reward_success": 1.0,
+    "reward_visit": 1.0,
+    "set_hidden": 128,
+    "set_layers": 2,
+    "step_cost": 0.5,
+    "switch_steps": 10.0,
+    "tau": 0.005,
+    "weight_decay": 0.0001
+  },
+  "algorithms": [
+    "dqn_s0",
+    "greedy_distance"
+  ],
+  "code": {
+    "dirty_files": [],
+    "dirty_sha256": null,
+    "git_commit": "3161c71716b95a76bb5df1267049d9cff7883efb"
+  },
+  "code_lock": {
+    "dirty_sha256": null,
+    "git_commit": "3161c71716b95a76bb5df1267049d9cff7883efb"
+  },
+  "environment": {
+    "cpu_count": 10,
+    "machine": "arm64",
+    "numpy": "2.5.4",
+    "platform": "macOS-26.7.3-arm64-arm-64bit-Mach-O",
+    "pyarrow": "26.0.1",
+    "python": "3.13.13",
+    "scipy": "1.18.1",
+    "time": "2026-12-09 04:01:56",
+    "torch": "2.14.1"
+  },
+  "episodes": 20,
+  "grid": {
+    "envs": [
+      "duvarsiz_ruzgarsiz",
+      "duvarli_ruzgarsiz",
+      "duvarsiz_ruzgarli",
+      "duvarli_ruzgarli"
+    ],
+    "goals": [
+      1,
+      3,
+      5,
+      10,
+      20,
+      40,
+      50,
+      70,
+      100
+    ],
+    "grounds": [
+      "yok",
+      "var"
+    ],
+    "thresholds": [
+      50,
+      100,
+      200,
+      500
+    ],
+    "uavs": [
+      2,
+      3,
+      5,
+      10,
+      20
+    ],
+    "visits": [
+      "tek",
+      "coklu"
+    ]
+  },
+  "master_seed": 2026,
+  "max_steps": 30000,
+  "models": {
+    "dqn_s0": {
+      "model_iteration": 0,
+      "model_path": "/Users/alperen/simulation/Simulation/runs/ana_s0/global/model_iter_0000.pt",
+      "model_sha256": "bde084d23c8be8afcdd973d7ed98d718f1ec28c31f05ecd531910eb44b9ad64e",
+      "run": "/Users/alperen/simulation/Simulation/runs/ana_s0",
+      "seed": 0
+    }
+  },
+  "task": {
+    "ground_reach": 0.8,
+    "revisit_cooldown": 100,
+    "revisit_visits": 3,
+    "world_ground_reach": 0.8
+  },
+  "timeout_rule": {
+    "hard_cap": 30000,
+    "kappa": 2.5,
+    "margin": 200
+  }
+}
