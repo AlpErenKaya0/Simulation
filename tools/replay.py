@@ -50,7 +50,8 @@ def replay(run: str, iteration: int, folder: str, episode: int, out: str = "") -
         )
     cond = Condition(rec["env"], int(rec["thr"]), int(rec["uavs"]), int(rec["goals"]),
                      rec.get("visit", "tek"), rec.get("ground", "yok"))
-    world = build_world(rec["world_split"], int(rec["world_index"]), int(cfg["master_seed"]))
+    master = int(cfg["master_seed"]) + (int(cfg.get("seed", 0)) if rec["world_split"] == "train" else 0)  # D29
+    world = build_world(rec["world_split"], int(rec["world_index"]), master)
     if world.fingerprint != rec["world_hash"]:
         raise SystemExit("Dunya parmak izi uyusmuyor: kod surumu farkli olabilir.")
     agent = AgentConfig.from_dict(cfg["agent"])

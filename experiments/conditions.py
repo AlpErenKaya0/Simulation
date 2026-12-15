@@ -44,8 +44,10 @@ VISIT_LABELS = {"tek": "Tek ziyaret", "coklu": "Çoklu ziyaret"}
 GROUNDS = ("yok", "var")
 GROUND_LABELS = {"yok": "Ground yok", "var": "Ground var"}
 THRESHOLDS = (50, 100, 200, 500)
-UAV_COUNTS = (2, 3, 5, 10, 20)
-GOAL_COUNTS = (1, 3, 5, 10, 20, 40, 50, 70, 100)
+# D26 (10 Aralik 2026): izgara 3 gunde bir tohum bitecek sekilde kucultuldu
+# (20 drone ve 40+ hedef cikarildi). 4 x 2 x 2 x 4 x 4 x 5 = 1280 kosul.
+UAV_COUNTS = (2, 3, 5, 10)
+GOAL_COUNTS = (1, 3, 5, 10, 20)
 
 # Coklu ziyaret (D18)
 REVISIT_VISITS = 3          # her hedef kac kez ziyaret edilmeli

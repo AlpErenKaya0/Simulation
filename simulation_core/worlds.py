@@ -119,8 +119,51 @@ class WorldSpec:
             self._layouts["fp"] = fp
         return fp
 
-    def layout_fingerprint(self, thr: float) -> str:
-        return _hash({"w": self.fingerprint, "thr": float(thr), "u": self.uav_layout(thr)})
+    def layout_fingerprint(self, thr: float, uavs: Optional[int] = None) -> str:
+        if uavs is None:
+            return _hash({"w": self.fingerprint, "thr": float(thr), "u": self.uav_layout(thr)})
+        return _hash({"w": self.fingerprint, "thr": float(thr), "n": int(uavs),
+                      "u": self.uav_positions(uavs, thr)})
+
+    def uav_positions(self, uavs: int, thr: float) -> Tuple[Point, ...]:
+        """D26: kosulun drone konumlari. Zincirin ilk `uavs` halkasi (uav_layout on eki)
+        AGIRLIK MERKEZI dunyanin merkezine gelecek sekilde kaydirilir; boylece drone
+        sayisi degisse de suru ayni noktada toplanir (2 drone ile 3 drone'un agirlik
+        merkezi aynidir). Zincirin sekli ve drone'lar arasi mesafeler degismez.
+        Kaydirilmis konum haritadan tasar, duvara girer ya da merkezdeki (ground)
+        noktaya hicbir drone 0,9 x esikten yakin kalmazsa, ideal kaydirmanin cevresinde
+        5 px'lik halkalarla en yakin gecerli kaydirma aranir (deterministik); o da yoksa
+        kaydirma kisaltilir (alfa 0,9 ... 0; alfa 0 = kaydirilmamis gecerli yerlesim).
+        Ground'suz kosullar da ayni konumlari kullanir (ground var/yok karsilastirilabilir)."""
+        key = ("p", int(uavs), float(thr))
+        cached = self._layouts.get(key)
+        if cached is not None:
+            return cached
+        base = self.uav_layout(thr)[: int(uavs)]
+        cx = sum(p[0] for p in base) / len(base)
+        cy = sum(p[1] for p in base) / len(base)
+        dx, dy = self.center[0] - cx, self.center[1] - cy
+        def valid(pts) -> bool:
+            return (all(_inside(x, y) and self.wall_free(x, y) for x, y in pts)
+                    and min(math.hypot(x - self.center[0], y - self.center[1]) for x, y in pts)
+                    <= 0.9 * float(thr))
+
+        out = base
+        # 1) ideal kaydirmanin cevresinde (5 px adimli halkalar, 24 yon) en yakin gecerli
+        # 2) bulunamazsa kaydirmayi kisalt (alfa 0,9 ... 0)
+        cands = [(dx, dy)]
+        for r in range(5, 205, 5):
+            for k in range(24):
+                ang = 2.0 * math.pi * k / 24.0
+                cands.append((dx + r * math.cos(ang), dy + r * math.sin(ang)))
+        cands += [(a / 10.0 * dx, a / 10.0 * dy) for a in range(9, -1, -1)]
+        for ox, oy in cands:
+            pts = tuple((round(x + ox, 3), round(y + oy, 3)) for x, y in base)
+            if valid(pts):
+                out = pts
+                break
+        self._layouts[key] = out
+        return out
 
     def goal_fingerprint(self, uavs: int, thr: float, ground: bool) -> str:
         """Kosulda kullanilan hedef yerlesiminin (MAX_GOALS, on ek) ozeti."""
@@ -328,7 +371,7 @@ def load_into_engine(engine, world: WorldSpec, *, uavs: int, goals: int, thr: fl
     engine.comm_thr = float(thr)
     if ground:
         engine.generate_ground(world.center[0], world.center[1])
-    for x, y in world.uav_layout(thr)[:uavs]:
+    for x, y in world.uav_positions(uavs, thr):
         engine.add_uav(x, y)
     for x, y in world.goal_layout(uavs, thr, ground)[:goals]:
         engine.add_goal(x, y)

@@ -160,7 +160,7 @@ def run_episode(
         n_changes = len(getattr(engine, "last_plan_changes", ()))
         changes += n_changes
         R += team_reward(cfg, new_visits, remaining, disconnected, success, steps_left=limit - steps,
-                         total_visits=total_needed, limit=limit)
+                         total_visits=total_needed, limit=limit, timeout=steps >= limit)
         R[C_SWITCH] -= switch_penalty(cfg, limit) * n_changes
 
         if disconnected:
@@ -194,7 +194,7 @@ def run_episode(
         "thr": cond.thr, "uavs": cond.uavs, "goals": cond.goals,
         "walls": cond.walls, "zones": cond.zones, "visits_required": K,
         "world_split": world.split, "world_index": world.index,
-        "world_hash": world.fingerprint, "layout_hash": world.layout_fingerprint(cond.thr),
+        "world_hash": world.fingerprint, "layout_hash": world.layout_fingerprint(cond.thr, cond.uavs),
         "goal_hash": world.goal_fingerprint(cond.uavs, cond.thr, cond.has_ground),
         "max_steps": limit, "ref_steps": ref_steps, "time_used": steps / max(limit, 1),
         "end": end, "success": int(end == "all_goals_visited"), "cut": int(end == "budget_cut"),

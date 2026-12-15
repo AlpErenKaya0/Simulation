@@ -1,8 +1,15 @@
 """
 Iterasyonlu egitici (kararlar D12, D13, D21; bkz. docs/MIMARI_V2.md).
 
-Bir iterasyon t:
-  1) TOPLAMA: her kosul (2880) ayri bir is olarak islenir. Is, global modelin
+VARSAYILAN MOD (D26, 10 Aralik 2026): SABIT BOLUM SAYISI.
+  Her kosul (1280) her iterasyonda episodes_per_condition bolum oynar; iterasyon t'de
+  bolum j her kosulda build_world("train", t*1000+j, ...) (D28): her iterasyon yeni
+  dunyalar; D29: dunya kaynagi master_seed + seed (tohuma ozgu, tekrarlanabilir). ε 0.30 -> 0.05. Adim butcesi,
+  kalibrasyon ve yeniden dengeleme bu modda kullanilmaz. Asagidaki adim-butcesi
+  tarifi eski moddur (episodes_per_condition = 0).
+
+Bir iterasyon t (eski adim-butcesi modu):
+  1) TOPLAMA: her kosul ayri bir is olarak islenir. Is, global modelin
      (iterasyon basindaki) bir kopyasiyla baslar ve adim butcesi kadar kosar.
      Butce kosulun KENDI gorev suresiyle olceklenir (D23):
          butce_c = max(steps_min, round(budget_scale x tipik_sinir_c))
@@ -26,8 +33,9 @@ kendi tohumuyla calisir, sonuclar gonderim sirasiyla birlestirilir, torch
 deterministik ve sabit is parcacigi sayisiyla calisir). Farkli islemci/kutuphane
 surumlerinde kayan nokta farklari olabilir (bkz. docs/MIMARI_V2.md D21).
 
-Tohum (seed): ag baslangici, kesif, rezervuar ve global ornekleme. Dunyalar
-yalnizca master_seed'e baglidir; farkli tohumlu kosular AYNI dunyalarda egitilir.
+Tohum (seed): ag baslangici, kesif, rezervuar, global ornekleme ve (D29) egitim
+dunyalari: build_world("train", t*1000+j, master_seed + seed). Ayni tohum -> ayni
+dunyalar; farkli tohum -> farkli dunyalar. Tohum 0 = D28 ile ayni. Test dunyalari ortak.
 
 Kesinti: her kosulun ciktisi atomik yazilir; episodes.parquet en son yazilir
 ve "tamamlandi" isaretidir. Ayni komut kaldigi yerden devam eder.
@@ -71,28 +79,33 @@ from simulation_core.worlds import build_world
 WORLDS_PER_ITERATION = 1000   # bolum j'nin dunya indeksi: t * 1000 + j
 
 
+DEFAULT_GLOBAL_UPDATES = 18_000   # D26: ~50 dk (0,17 sn/guncelleme), iterasyonun ~%30'u
 DEFAULT_MAX_STEPS = HARD_CAP   # D22: bolum siniri bolume ozgudur; bu yalnizca guvenlik tavani
 
 
 @dataclass
 class TrainerConfig:
     name: str
-    seed: int = 0                   # egitim tohumu (ag, kesif, ornekleme); dunyalar degil
-    master_seed: int = 2026         # dunyalar
+    seed: int = 0                   # egitim tohumu (ag, kesif, ornekleme) + egitim dunyalari (D29)
+    master_seed: int = 2026         # dunyalar: egitim dunyalari master_seed + seed (D29)
     envs: List[str] = field(default_factory=lambda: list(ENVS))
     visits: List[str] = field(default_factory=lambda: list(VISITS))
     grounds: List[str] = field(default_factory=lambda: list(GROUNDS))
     thresholds: List[int] = field(default_factory=lambda: list(THRESHOLDS))
     uavs: List[int] = field(default_factory=lambda: list(UAV_COUNTS))
     goals: List[int] = field(default_factory=lambda: list(GOAL_COUNTS))
-    iterations_total: int = 100
-    iterations_per_run: int = 10
+    iterations_total: int = 25              # D26: tohum basina 25 iterasyon (~3 gun)
+    iterations_per_run: int = 25
     workers: int = 8
     max_steps: int = DEFAULT_MAX_STEPS      # guvenlik tavani; bolum siniri bolume ozgu (D22)
     # butce (D21): kalibrasyonla BIR KEZ belirlenir, sonra sabittir
     iteration_hours: float = 3.0            # yalnizca kalibrasyon hedefi
     global_share: float = 0.2               # yalnizca kalibrasyon hedefi
     budget_scale: float = 0.0               # beta; 0 -> kalibrasyonla belirlenir (D23)
+    # D26: SABIT BOLUM SAYISI. > 0 ise her kosul her iterasyonda tam bu kadar bolum oynar
+    # D28/D29: bolum j, iterasyon t de build_world("train", t*1000+j, master_seed+seed).
+    # Adim butcesi, kalibrasyon ve yeniden dengeleme kullanilmaz.
+    episodes_per_condition: int = 6
     global_updates: int = 0                 # 0 -> kalibrasyonla belirlenir
     steps_min: int = 1000                   # cok kucuk gorevler icin taban (veri miktari)
     episodes_max: int = 2000                # yalnizca guvenlik; butceyi pratikte sinirlamaz
@@ -110,10 +123,16 @@ class TrainerConfig:
     trans_cap: int = 600
     replay_window: int = 3
     trajectory_rate: float = 0.01
-    # kesif (iterasyona gore dogrusal)
-    eps_start: float = 1.0
+    # kesif (D25, D26): ilk iterasyondan SON iterasyona dogrusal 0.30 -> 0.05;
+    # iterasyon icinde sabit.
+    # eps_decay_iters 0 -> egri son iterasyonda (iterations_total-1) bitecek sekilde uzar.
+    eps_start: float = 0.30
     eps_end: float = 0.05
-    eps_decay_iters: int = 40
+    eps_decay_iters: int = 0
+    # Egri bu iterasyondan baslar; oncekiler eps_legacy ile kosulmustur
+    # (ana_s0: iterasyon 0-3 eski 1.0 -> 0.05 / 40 iterasyon egrisi). Yeni tohumlarda 0 / {}.
+    eps_from_iter: int = 0
+    eps_legacy: Dict = field(default_factory=dict)
     # yerel ogrenme
     local_warmup: int = 500
     local_train_every: int = 32
@@ -125,13 +144,25 @@ class TrainerConfig:
         names = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in d.items() if k in names})
 
+    @property
+    def world_master(self) -> int:
+        """D29: egitim dunyalarinin kaynagi = master_seed + seed. Tohum 0 icin
+        master_seed'in kendisi (D28 ile birebir ayni); her tohum kendi dunya dizisini
+        gorur, ayni tohum her zaman ayni dunyalari uretir. Test (bench) dunyalari
+        tohumdan bagimsizdir."""
+        return int(self.master_seed) + int(self.seed)
+
     def conditions(self) -> List[Condition]:
         return all_conditions(self.envs, self.thresholds, self.uavs, self.goals, self.visits, self.grounds)
 
     def epsilon(self, t: int) -> float:
-        if self.eps_decay_iters <= 0:
-            return self.eps_end
-        frac = min(t / self.eps_decay_iters, 1.0)
+        if t < self.eps_from_iter and self.eps_legacy:
+            L = self.eps_legacy
+            frac = min(t / max(int(L["decay_iters"]), 1), 1.0)
+            return L["start"] + (L["end"] - L["start"]) * frac
+        span = (self.eps_decay_iters if self.eps_decay_iters > 0
+                else self.iterations_total - 1 - self.eps_from_iter)
+        frac = min(max(t - self.eps_from_iter, 0) / max(span, 1), 1.0)
         return self.eps_start + (self.eps_end - self.eps_start) * frac
 
 
@@ -231,13 +262,17 @@ def collect_condition(root: str, t: int, cond_key: str, plan: Dict, tcfg_d: Dict
     steps_total = 0
     j = 0
     # Adim butcesi dolana kadar TAM bolumler (deterministik: sure degil adim sayilir).
-    budget = condition_budget(cond, float(plan["budget_scale"]), tcfg)
-    while steps_total < budget and j < tcfg.episodes_max:
-        world = build_world("train", t * WORLDS_PER_ITERATION + j, tcfg.master_seed)
+    fixed = int(plan.get("episodes", 0) or 0)
+    budget = condition_budget(cond, float(plan["budget_scale"]), tcfg) if not fixed else 0
+    while (j < fixed) if fixed else (steps_total < budget and j < tcfg.episodes_max):
+        # D28: iterasyon t, bolum j -> train/(t*1000+j); her iterasyon yeni dunyalar.
+        # D29: kaynak master_seed + seed -> her tohumun kendi (tekrarlanabilir) dunya dizisi
+        widx = t * WORLDS_PER_ITERATION + j
+        world = build_world("train", widx, tcfg.world_master)
         rec.begin_episode(iteration=t, episode=j, world_index=world.index)
         res = run_episode(
             engine, alg, world, cond, hard_cap=tcfg.max_steps,
-            cut_at=None if j == 0 else budget - steps_total,          # ilk bolum tam
+            cut_at=None if (fixed or j == 0) else budget - steps_total,   # ilk bolum tam
             reward_cfg=glob.cfg,
             keep_trajectory=trajectory_selected(t, cond_key, j, tcfg.trajectory_rate),
             extra={"iteration": t, "episode": j, "epsilon": plan["epsilon"],
@@ -400,13 +435,13 @@ def global_phase(paths: RunPaths, tcfg: TrainerConfig, t: int, updates: int, log
         submitted = 0
         prefetch = 2 * tcfg.workers
         while submitted < min(prefetch, updates):
-            pending.append(ex.submit(featurize, pool_data.sample(rng, B), tcfg.agent, tcfg.max_steps, tcfg.master_seed))
+            pending.append(ex.submit(featurize, pool_data.sample(rng, B), tcfg.agent, tcfg.max_steps, tcfg.world_master))
             submitted += 1
         last = time.time()
         for u in range(updates):
             batch = pending.pop(0).result()
             if submitted < updates:
-                pending.append(ex.submit(featurize, pool_data.sample(rng, B), tcfg.agent, tcfg.max_steps, tcfg.master_seed))
+                pending.append(ex.submit(featurize, pool_data.sample(rng, B), tcfg.agent, tcfg.max_steps, tcfg.world_master))
                 submitted += 1
             ts = time.perf_counter()
             losses.append(learner.train_batch(batch))
@@ -471,6 +506,35 @@ def aggregate_iteration(paths: RunPaths, tcfg: TrainerConfig, t: int) -> List[Di
     return rows
 
 
+def export_iteration(paths: "RunPaths", tcfg: TrainerConfig, t: int, log=print) -> None:
+    """Iterasyon sonu, otomatik: (1) tum bolumler tek dosyada
+    runs/<isim>/episodes/iter_XXXX.parquet + .csv; (2) ilerleme_tablosu.md yenilenir.
+    Yalnizca okur ve yeni dosya yazar; egitim durumunu degistirmez, hata egitimi durdurmaz."""
+    try:
+        eps = []
+        for c in tcfg.conditions():
+            p = paths.it(t, c.folder, "episodes.parquet")
+            if os.path.exists(p):
+                eps.extend(read_parquet(p))
+        dst = paths.p("episodes", f"iter_{t:04d}.parquet")
+        ensure_dir(os.path.dirname(dst))
+        write_parquet(dst, eps)
+        import csv
+        keys = list(eps[0].keys()) if eps else []
+        tmp = dst[:-8] + ".csv.tmp"
+        with open(tmp, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(eps)
+        os.replace(tmp, dst[:-8] + ".csv")
+        from tools.ilerleme_tablosu import build
+        build(paths.p(), quiet=True)
+        log(f"  kayit: episodes/iter_{t:04d}.parquet/.csv ({len(eps):,} bolum), ilerleme_tablosu.md")
+    except Exception as e:  # noqa: BLE001
+        log(f"  UYARI: iterasyon {t} disa aktarimi basarisiz ({e!r}); egitim etkilenmez. "
+            f"Elle: python tools/ilerleme_tablosu.py --run {paths.p()}")
+
+
 def _pct(x: float) -> str:
     return "–" if x != x else f"{100 * x:.1f}"
 
@@ -490,8 +554,10 @@ def iteration_report(t: int, rows: List[Dict], plan: Dict, g: Dict) -> str:
     allm = {k: np.mean([r[k] for r in rows]) for k in ("success", "disconnect", "timeout", "coverage")} if rows else {}
     out = [
         f"# İterasyon {t} özeti", "",
-        f"- Koşul: {len(rows)} · adım bütçesi: {plan['budget_scale']} × koşulun tipik bölüm sınırı · "
-        f"tamamlanan bölüm: {int(sum(r['episodes'] for r in rows)):,} (+{int(sum(r['episodes_cut'] for r in rows)):,} "
+        (f"- Koşul: {len(rows)} · koşul başına {plan['episodes']} bölüm (iterasyona ve tohuma özgü dünyalar) · "
+         if plan.get("episodes") else
+         f"- Koşul: {len(rows)} · adım bütçesi: {plan['budget_scale']} × koşulun tipik bölüm sınırı · ")
+        + f"tamamlanan bölüm: {int(sum(r['episodes'] for r in rows)):,} (+{int(sum(r['episodes_cut'] for r in rows)):,} "
         f"bütçe kesmesi, oranlara girmez) · ε = {plan['epsilon']:.3f}",
         f"- Global öğrenme: {g.get('updates', 0)} güncelleme, {g.get('transitions', 0):,} geçiş, kayıp {g.get('loss_mean', float('nan')):.4f}",
         f"- Tüm koşulların eşit ağırlıklı ortalaması: başarı %{_pct(allm.get('success', float('nan')))}, "
@@ -520,6 +586,10 @@ def condition_budget(cond: Condition, scale: float, tcfg: "TrainerConfig") -> in
 def _plan_iteration(tcfg: TrainerConfig, t: int) -> Dict:
     """Iterasyon plani YALNIZCA config'ten turetilir (sureye bagli karar yok, D21)."""
     first = t == 0 and tcfg.budget_scale_first > 0
+    if tcfg.episodes_per_condition > 0:
+        return {"iteration": t, "budget_scale": 0.0, "episodes": int(tcfg.episodes_per_condition),
+                "global_updates": int(tcfg.global_updates), "epsilon": tcfg.epsilon(t),
+                "planned_at": time.strftime("%Y-%m-%d %H:%M:%S")}
     return {"iteration": t,
             "budget_scale": float(tcfg.budget_scale_first if first else tcfg.budget_scale),
             "global_updates": int(tcfg.global_updates_first if (t == 0 and tcfg.global_updates_first > 0)
@@ -675,7 +745,11 @@ def train(tcfg: TrainerConfig, runs_dir: str = "runs") -> None:
         saved.iterations_per_run = tcfg.iterations_per_run
         saved.workers = tcfg.workers
         tcfg = saved
-    if tcfg.budget_scale <= 0 or tcfg.global_updates <= 0:
+    if tcfg.episodes_per_condition > 0:
+        if tcfg.global_updates <= 0:
+            tcfg.global_updates = DEFAULT_GLOBAL_UPDATES
+        tcfg.rebalanced = True          # sabit bolum modunda zamana bagli ayar yok
+    elif tcfg.budget_scale <= 0 or tcfg.global_updates <= 0:
         cal = calibrate(tcfg, os.path.dirname(paths.root) or ".", log)
         if tcfg.budget_scale <= 0:
             tcfg.budget_scale = cal["budget_scale"]
@@ -713,7 +787,9 @@ def train(tcfg: TrainerConfig, runs_dir: str = "runs") -> None:
             if plan is None:
                 plan = _plan_iteration(tcfg, t)
                 write_json(paths.it(t, "plan.json"), plan)
-            log(f"=== Iterasyon {t}: butce {plan['budget_scale']} x tipik sinir, eps {plan['epsilon']:.3f}, "
+            bud = (f"kosul basina {plan['episodes']} bolum (iterasyona ve tohuma ozgu dunyalar)" if plan.get("episodes")
+                   else f"butce {plan['budget_scale']} x tipik sinir")
+            log(f"=== Iterasyon {t}: {bud}, eps {plan['epsilon']:.3f}, "
                 f"{plan['global_updates']} global guncelleme ===")
 
             # 1) Toplama
@@ -773,6 +849,7 @@ def train(tcfg: TrainerConfig, runs_dir: str = "runs") -> None:
             old = [r for r in old if r["iteration"] != t]
             write_parquet(paths.progress, old + rows)
             write_text(paths.it(t, "ozet.md"), iteration_report(t, rows, plan, g))
+            export_iteration(paths, tcfg, t, log)
             state["history"] = [h for h in state["history"] if h["iteration"] != t] + [{
                 "iteration": t, "episodes": int(sum(r["episodes"] for r in rows)),
                 "collect_worker_seconds": worker_seconds, "weights_sha256": g.get("weights_sha256"),

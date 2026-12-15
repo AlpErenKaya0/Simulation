@@ -42,8 +42,10 @@ def main() -> None:
     ap.add_argument("--name", required=True, help="kosu adi (runs/<isim>)")
     ap.add_argument("--runs-dir", default="runs")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) - 2))
-    ap.add_argument("--iterations-per-run", type=int, default=10)
-    ap.add_argument("--iterations-total", type=int, default=100)
+    ap.add_argument("--iterations-per-run", type=int, default=25)
+    ap.add_argument("--iterations-total", type=int, default=25)
+    ap.add_argument("--episodes-per-condition", type=int, default=TrainerConfig.episodes_per_condition,
+                    help="D26: her kosul her iterasyonda bu kadar bolum, ayni dunyalarda (0: eski adim butcesi)")
     ap.add_argument("--iteration-hours", type=float, default=3.0)
     ap.add_argument("--seed", type=int, default=0, help="egitim tohumu (ag, kesif, ornekleme)")
     ap.add_argument("--master-seed", type=int, default=2026, help="dunya tohumu")
@@ -69,6 +71,7 @@ def main() -> None:
         iterations_per_run=a.iterations_per_run, workers=a.workers, max_steps=a.max_steps,
         iteration_hours=a.iteration_hours, budget_scale=a.budget_scale,
         global_updates=a.global_updates, agent=agent.to_dict(),
+        episodes_per_condition=a.episodes_per_condition,
     )
     train(tcfg, a.runs_dir)
 

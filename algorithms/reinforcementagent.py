@@ -38,7 +38,7 @@ import torch.nn.functional as F
 # Yapilandirma                                                           #
 # ====================================================================== #
 
-OBSERVATION_VERSION = 11
+OBSERVATION_VERSION = 12
 
 ROLES = ("Free", "Leader", "Slave", "Relay")
 ROLE_INDEX = {r: i for i, r in enumerate(ROLES)}
@@ -82,7 +82,7 @@ class AgentConfig:
     # Ogrenme
     lr: float = 3e-4
     weight_decay: float = 1e-4
-    gamma: float = 0.995          # ortam adimi basina; gecis indirimi gamma^k
+    gamma: float = 0.9995         # ortam adimi basina; gecis indirimi gamma^k (D27, P1)
     batch_size: int = 64
     tau: float = 0.005            # Polyak
     grad_clip: float = 10.0
@@ -92,9 +92,14 @@ class AgentConfig:
     #   basari   : reward_success
     #   adim     : -step_cost / L                       (sinirin tamami = step_cost)
     #   degisim  : -switch_steps * step_cost / L        (bir degisim = switch_steps adim)
+    #   zaman asimi: -timeout_penalty * kalan/V           (bitirilmeyen is kadar; D27)
     #   kopma    : -(disconnect_base + reward_visit * kalan/V + reward_success
     #                + step_cost * kalan_adim / L)
-    reward_visit: float = 1.0
+    #   => kopma = (simdiden zaman asimina kadar beklemenin bedeli) - (disconnect_base
+    #      + reward_success + (reward_visit - timeout_penalty) * kalan/V): her zaman
+    #      en az disconnect_base + reward_success kadar kotu.
+    reward_visit: float = 2.0
+    timeout_penalty: float = 1.0
     reward_success: float = 1.0
     step_cost: float = 0.5
     disconnect_base: float = 1.0
@@ -141,14 +146,18 @@ def switch_penalty(cfg: AgentConfig, limit: int) -> float:
 
 def team_reward(cfg: AgentConfig, new_visits: int, remaining: int,
                 disconnected: bool, success: bool, steps_left: int = 0,
-                total_visits: int = 1, limit: int = 1) -> np.ndarray:
+                total_visits: int = 1, limit: int = 1, timeout: bool = False) -> np.ndarray:
     """Bir adimin TAKIM odul bilesenleri (degisim bileseni drone basina ayri).
 
     Gorevin buyuklugune gore normalize (D24): ziyaretler V'ye, sure L'ye bolunur;
     her kosulda gorevin tamami ayni olcektedir (en kotu kopma ~ -3.5).
     Kopma cezasi = taban + kaybedilen ziyaret payi + basari + KALAN SURENIN adim
     cezasi; boylece kopmak, zaman asimina kadar beklemekten HICBIR durumda
-    daha ucuz degildir (erken kopma adim cezasindan kacis yolu olamaz)."""
+    daha ucuz degildir (erken kopma adim cezasindan kacis yolu olamaz).
+
+    D27 (P1): zaman asimi artik bedava degil: bitirilmeyen is kadar ceza
+    (-timeout_penalty * kalan/V, adim bileseninde). Oyalanmak, hedefe gitmekten
+    pahali olur; kopma yine beklemekten en az 2 puan kotudur."""
     if new_visits < 0 or remaining < 0:
         raise ValueError("new_visits ve remaining negatif olamaz.")
     V = max(int(total_visits), 1)
@@ -161,6 +170,8 @@ def team_reward(cfg: AgentConfig, new_visits: int, remaining: int,
                             + cfg.step_cost * max(0, int(steps_left)) / L)
     elif success:
         r[C_SUCCESS] = cfg.reward_success
+    elif timeout:
+        r[C_STEP] -= cfg.timeout_penalty * remaining / V
     return r
 
 

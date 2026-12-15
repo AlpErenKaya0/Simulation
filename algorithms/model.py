@@ -423,7 +423,8 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
 
         limit = self.max_episode_steps or MAX_EPISODE_STEPS
         r = team_reward(cfg, new_visits, remaining, disconnected, success, steps_left=limit - self.step,
-                        total_visits=K * len(next_context.goals), limit=limit)
+                        total_visits=K * len(next_context.goals), limit=limit,
+                        timeout=self.step >= limit)
         self.episode_reward += r
         sw = -switch_penalty(cfg, limit)
         self.episode_reward[C_SWITCH] += sw * len(self.changed_now)

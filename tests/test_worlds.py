@@ -81,15 +81,15 @@ class WorldTests(unittest.TestCase):
         load_into_engine(eng, w, uavs=cond.uavs, goals=cond.goals, thr=cond.thr,
                          walls=cond.walls, zones=cond.zones)
         self.assertEqual(eng.comm_thr, 100)
-        self.assertEqual([(u.pos.x, u.pos.y) for u in eng.uavs], list(w.uav_layout(100)[:5]))
+        self.assertEqual([(u.pos.x, u.pos.y) for u in eng.uavs], list(w.uav_positions(5, 100)))
         self.assertEqual([(g.pos.x, g.pos.y) for g in eng.goals], list(w.goals[:10]))
         self.assertEqual(eng.walls, list(w.walls))
         self.assertEqual(eng.slow_zones, list(w.zones))
 
     def test_grid_size_and_folders_unique(self):
         conds = all_conditions()
-        self.assertEqual(len(conds), 2880)
-        self.assertEqual(len({c.folder for c in conds}), 2880)
+        self.assertEqual(len(conds), 1280)                      # D26
+        self.assertEqual(len({c.folder for c in conds}), 1280)
         for c in conds[::97]:
             self.assertEqual(Condition.from_key(c.key), c)
             self.assertEqual(Condition.from_folder(c.folder), c)
@@ -245,9 +245,72 @@ class TimeoutTests(unittest.TestCase):
                 L = max(left, 1) + 100
                 disc = team_reward(cfg, 0, remaining, True, False, steps_left=left,
                                    total_visits=100, limit=L).sum()
-                wait = -cfg.step_cost * (left + 1) / L     # zaman asimina kadar bekle, ziyaret yok
-                self.assertLess(disc, wait)
-                self.assertGreaterEqual(disc, -3.5 - 1e-9)    # olcek sinirli (D24)
+                # zaman asimina kadar bekle, ziyaret yok; sonda zaman asimi cezasi (D27)
+                wait = (-cfg.step_cost * (left + 1) / L
+                        + team_reward(cfg, 0, remaining, False, False, steps_left=0, total_visits=100,
+                                      limit=L, timeout=True).sum() + cfg.step_cost / L)
+                self.assertLessEqual(disc, wait - 2.0 + 1e-9)  # kopma beklemekten >= 2 kotu
+                self.assertGreaterEqual(disc, -4.5 - 1e-9)    # olcek sinirli (D24, D27)
+
+    def test_timeout_costs_unfinished_work(self):
+        """D27 (P1): zaman asimi bitirilmeyen is kadar ceza; her ziyaret oyalanmaktan iyi."""
+        from algorithms.reinforcementagent import C_STEP, AgentConfig, team_reward
+        cfg = AgentConfig()
+        r = team_reward(cfg, 0, 30, False, False, steps_left=0, total_visits=100, limit=1000, timeout=True)
+        self.assertAlmostEqual(r[C_STEP], -cfg.step_cost / 1000 - cfg.timeout_penalty * 30 / 100)
+        r0 = team_reward(cfg, 0, 30, False, False, steps_left=5, total_visits=100, limit=1000)
+        self.assertAlmostEqual(r0[C_STEP], -cfg.step_cost / 1000)     # sinirdan once ceza yok
+        # bir hedef daha ziyaret edip zaman asimina dusmek > ziyaret etmeden dusmek
+        a = team_reward(cfg, 1, 29, False, False, steps_left=0, total_visits=100, limit=1000, timeout=True).sum()
+        b = team_reward(cfg, 0, 30, False, False, steps_left=0, total_visits=100, limit=1000, timeout=True).sum()
+        self.assertGreater(a, b)
+        self.assertGreater(cfg.gamma ** 1000, 0.5)                   # 1000 adim sonrasi gorunur (P1)
+
+    def test_swarm_centroid_at_center(self):
+        """D26: drone sayisi degisse de suru agirlik merkezi dunya merkezinde (gecerliyse)."""
+        import math
+        exact = total = 0
+        for k in range(20):
+            w = build_world("train", k)
+            for thr in THRESHOLDS:
+                for u in (2, 3, 5, 10):
+                    p = w.uav_positions(u, thr)
+                    self.assertEqual(len(p), u)
+                    self.assertTrue(all(w.wall_free(x, y) for x, y in p))
+                    near = min(math.hypot(x - w.center[0], y - w.center[1]) for x, y in p)
+                    self.assertLessEqual(near, 0.9 * thr + 1e-6)      # ground'a bagli baslar
+                    cx = sum(x for x, _ in p) / u; cy = sum(y for _, y in p) / u
+                    exact += math.hypot(cx - w.center[0], cy - w.center[1]) < 0.01
+                    total += 1
+        self.assertGreater(exact / total, 0.7)
+
+    def test_fixed_episode_plan_same_worlds(self):
+        """D26: sabit bolum modu; plan bolum sayisini tasir, ε 0.30 -> 0.05."""
+        from experiments.training import TrainerConfig, _plan_iteration
+        c = TrainerConfig(name="x")
+        self.assertEqual(c.iterations_total, 25)
+        p0, p24 = _plan_iteration(c, 0), _plan_iteration(c, 24)
+        self.assertEqual(p0["episodes"], c.episodes_per_condition)
+        self.assertAlmostEqual(p0["epsilon"], 0.30)
+        self.assertAlmostEqual(p24["epsilon"], 0.05)
+        self.assertEqual(len(c.conditions()), 1280)
+
+    def test_worlds_per_iteration_seed_independent(self):
+        """D28: her iterasyon yeni dunya; dunya tohumdan bagimsiz."""
+        from experiments.training import WORLDS_PER_ITERATION
+        a = build_world("train", 0 * WORLDS_PER_ITERATION + 2, 2026)
+        b = build_world("train", 1 * WORLDS_PER_ITERATION + 2, 2026)
+        self.assertNotEqual(a.seed, b.seed)
+        self.assertEqual(a.seed, build_world("train", 2, 2026).seed)
+
+    def test_world_master_per_seed(self):
+        """D29: tohum 0 = master_seed (calisan ana_s0 ile ayni); diger tohumlar farkli ama tekrarlanabilir."""
+        from experiments.training import TrainerConfig
+        m = [TrainerConfig(name="x", seed=s).world_master for s in (0, 1, 2)]
+        self.assertEqual(m, [2026, 2027, 2028])
+        fp = [build_world("train", 1005, k).fingerprint for k in m]
+        self.assertEqual(len(set(fp)), 3)
+        self.assertEqual(fp[1], build_world("train", 1005, TrainerConfig(name="y", seed=1).world_master).fingerprint)
 
     def test_budget_cut_exact_and_bootstrapped(self):
         from algorithms.model import DroneDQNAlgorithm
