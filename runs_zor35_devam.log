@@ -1,0 +1,26 @@
+[2026-12-23 21:01:33] Basladi: varyant v6g_bilgi, 288 kosul, bolum 0/80000, 9 isci, olay True, durma 6.0, risk 1.0@0.9, relay True, ortak True. Uyku engeli etkin.
+[2026-12-23 21:02:14]   DOGRULAMA bolum 0: basari %44.3 (kosullar: 50/100/50/100/50/0/100/100/100/100/50/50/100/100/100/100/50/100/50/50/50/0/0/0/100/50/0/0/0/0/100/50/0/100/100/0/100/0/0/50/0/0/50/50/0/50/50/0/100/100/100/100/50/100/0/50/0/0/0/0/100/50/0/0/0/0/100/50/0/100/0/0/50/100/0/100/0/0/100/100/50/100/50/50/100/100/100/100/50/100/50/50/50/0/0/0/100/50/0/0/0/0/100/50/0/50/100/0/100/0/0/0/0/0/0/50/0/50/50/0/100/100/100/100/100/50/0/50/0/0/0/0/100/50/0/0/0/0/100/0/0/100/0/0/50/100/50/100/50/0/100/100/100/100/50/50/100/100/100/100/50/100/50/50/50/0/0/0/100/50/0/0/0/0/100/50/0/100/100/0/100/0/0/50/0/0/50/50/0/50/50/0/100/100/50/100/50/50/0/50/0/0/0/0/100/50/0/0/0/0/100/50/0/100/0/0/50/100/0/100/0/0/100/100/50/100/50/50/100/100/100/100/50/100/50/50/50/0/0/0/100/50/0/0/0/0/100/50/0/50/100/0/100/0/0/0/0/0/0/50/0/50/50/0/100/100/50/100/100/50/0/50/0/0/0/0/100/50/0/0/0/0/100/0/0/100/0/0), kopma %49, zaman asimi %7, hareketsiz adim %19
+[2026-12-23 21:06:33]   0.08 sa, bolum 972/80000 (11660 bolum/sa), e 0.098, menzil 0.50, son 240: basari %51, kopma %48, karar/drone-adim 0.244, hafiza 128186, guncelleme 1398178
+[2026-12-23 21:11:35]   0.17 sa, bolum 2124/80000 (12711 bolum/sa), e 0.097, menzil 0.50, son 240: basari %55, kopma %39, karar/drone-adim 0.247, hafiza 274853, guncelleme 1416449
+[2026-12-23 21:16:37]   0.25 sa, bolum 3240/80000 (12907 bolum/sa), e 0.095, menzil 0.50, son 240: basari %52, kopma %43, karar/drone-adim 0.216, hafiza 300000, guncelleme 1434788
+[2026-12-23 21:20:54]   MENZIL duvarli_ruzgarli|coklu|var|50|3|5: 0.50 -> 0.60 (bolum 4014)
+[2026-12-23 21:21:38]   0.33 sa, bolum 4158/80000 (12421 bolum/sa), e 0.094, menzil 0.50, son 240: basari %52, kopma %46, karar/drone-adim 0.194, hafiza 300000, guncelleme 1450161
+[2026-12-23 21:21:41]   MENZIL duvarli_ruzgarsiz|coklu|var|200|3|3: 0.50 -> 0.60 (bolum 4167)
+[2026-12-23 21:23:20]   MENZIL duvarli_ruzgarsiz|coklu|yok|200|5|5: 0.50 -> 0.60 (bolum 4464)
+[2026-12-23 21:23:50]   MENZIL duvarli_ruzgarli|tek|var|200|3|10: 0.50 -> 0.60 (bolum 4563)
+[2026-12-23 21:24:06]   MENZIL duvarsiz_ruzgarsiz|tek|yok|200|5|5: 0.50 -> 0.60 (bolum 4617)
+[2026-12-23 21:24:26]   MENZIL duvarli_ruzgarsiz|tek|yok|200|5|3: 0.50 -> 0.60 (bolum 4680)
+[2026-12-23 21:24:32]   MENZIL duvarli_ruzgarli|coklu|var|100|3|3: 0.50 -> 0.60 (bolum 4698)
+[2026-12-23 21:25:08]   MENZIL duvarsiz_ruzgarli|coklu|var|100|5|3: 0.50 -> 0.60 (bolum 4815)
+[2026-12-23 21:25:16]   MENZIL duvarli_ruzgarli|tek|var|100|5|5: 0.50 -> 0.60 (bolum 4851)
+[2026-12-23 21:25:48]   MENZIL duvarsiz_ruzgarsiz|tek|var|100|5|5: 0.50 -> 0.60 (bolum 4959)
+[2026-12-23 21:25:51]   MENZIL duvarli_ruzgarsiz|tek|yok|200|5|5: 0.50 -> 0.60 (bolum 4977)
+[2026-12-23 21:26:00]   MENZIL duvarli_ruzgarli|coklu|var|200|5|3: 0.50 -> 0.60 (bolum 5013)
+[2026-12-23 21:26:32]   MENZIL duvarli_ruzgarli|tek|yok|200|3|10: 0.50 -> 0.60 (bolum 5121)
+[2026-12-23 21:26:36]   MENZIL duvarsiz_ruzgarli|coklu|var|200|3|3: 0.50 -> 0.60 (bolum 5139)
+[2026-12-23 21:26:40]   0.42 sa, bolum 5157/80000 (12318 bolum/sa), e 0.092, menzil 0.50, son 240: basari %53, kopma %41, karar/drone-adim 0.209, hafiza 300000, guncelleme 1466488
+[2026-12-23 21:26:53]   MENZIL duvarli_ruzgarli|tek|var|200|3|3: 0.50 -> 0.60 (bolum 5193)
+[2026-12-23 21:27:02]   MENZIL duvarsiz_ruzgarsiz|tek|yok|200|5|3: 0.50 -> 0.60 (bolum 5229)
+[2026-12-23 21:27:11]   MENZIL duvarsiz_ruzgarsiz|coklu|var|200|3|5: 0.50 -> 0.60 (bolum 5247)
+[2026-12-23 21:27:14]   MENZIL duvarli_ruzgarsiz|coklu|var|200|5|3: 0.50 -> 0.60 (bolum 5256)
+[2026-12-23 21:27:18]   MENZIL duvarli_ruzgarsiz|tek|var|50|3|10: 0.50 -> 0.60 (bolum 5274)

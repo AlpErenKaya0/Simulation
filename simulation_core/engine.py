@@ -55,6 +55,10 @@ from simulation_core.walls import (
     wall_aware_step,
 )
 
+# D30 (17 Aralik 2026): suru hizi kurali. False -> eski (v2) fizik: her drone yalnizca
+# kendi bulundugu bolgeye gore yavaslar (ana_s0/s1/s2 bu fizikle egitildi).
+FORMATION_SPEED = True
+
 
 class SimulationEngine:
     def __init__(self, comm_thr: float = 200, algorithm_name: Optional[str] = None):
@@ -168,6 +172,24 @@ class SimulationEngine:
         if config is None or not config.enabled or not self.slow_zones:
             return 1.0
         return speed_factor_at(self.slow_zones, uav.pos.x, uav.pos.y, config.speed_factor)
+
+    def _formation_factors(self) -> Dict[int, float]:
+        """D30 (suru hizi): bir drone, (dolayli) takipcilerinden en yavasindan hizli
+        gidemez. Takipci yavas bolgedeyse lideri de yavaslar; boylece takipcinin
+        0.8 x esik tamponu bolgeden cikarken erimez (eskiden ~8 adimda kopuyordu).
+        Doner: id(uav) -> hiz carpani."""
+        base = {id(u): self._speed_factor(u) for u in self.environment.uavs}
+        fac = dict(base)
+        if not FORMATION_SPEED:
+            return fac
+        for u in self.environment.uavs:
+            x, hops = u, 0
+            while x.state in ("Slave", "Relay") and getattr(x, "my_leader", None) is not None and hops < 64:
+                x = x.my_leader
+                hops += 1
+                if id(x) in fac:
+                    fac[id(x)] = min(fac[id(x)], base[id(u)])
+        return fac
 
     # ------------------------------------------------------------------ #
     # Duvarlar                                                           #
@@ -467,9 +489,11 @@ class SimulationEngine:
             return
         # Degismez kural: ziyaret edilmis / beklemedeki hedefe ya da baska bir
         # liderin hedefine atama yapilmaz (iki lider ayni hedefte cift ziyaret sayardi).
-        if goal.state == "Visited" or any(
+        # D39: algoritma shared_goals aciyorsa baska liderin hedefi de secilebilir.
+        shared = bool(getattr(self.algorithm, "shared_goals", False))
+        if goal.state == "Visited" or (not shared and any(
             o is not uav and o.target is goal for o in self.environment.uavs
-        ):
+        )):
             return
         self._free_uav(uav)
         self._free_goal(goal)
@@ -481,6 +505,11 @@ class SimulationEngine:
         uav = self._get_uav(assignment.uav_id)
         leader = self._get_uav(assignment.leader_id)
         if uav is None or leader is None or uav is leader:
+            return
+        # D38: ayni liderin relay'i icin yalnizca nokta guncellenir; ekibi dagitilmaz.
+        if (getattr(self.algorithm, "relay_in_place", False)
+                and uav.state == "Relay" and uav.my_leader is leader):
+            uav.target_position = assignment.target_position.to_vector()
             return
         self._free_uav(uav)
         uav.state = "Relay"
@@ -505,6 +534,7 @@ class SimulationEngine:
         vetoes = (
             type(self.algorithm).allow_movement is not SimulationAlgorithm.allow_movement
         )
+        factors = self._formation_factors()     # adim basindaki konum ve rollere gore (D30)
         for uav in self.environment.uavs:
             if vetoes:
                 context = self._build_context(current_time, config)
@@ -524,18 +554,29 @@ class SimulationEngine:
 
             # Bolge etkisi yalnizca bu hareket icin uygulanir, sonra nominal
             # hiza donulur: context'teki speed alani bolge bilgisini sizdirmaz.
-            uav.speed = base_speed * self._speed_factor(uav)
+            uav.speed = base_speed * factors.get(id(uav), self._speed_factor(uav))
             # Duvar: bu adimin hareketi bir duvari keserse drone duvar boyunca
             # kayar (bkz. _step / walls.wall_aware_step).
             try:
                 if uav.state in {"Leader", "Ground_Leader"} and uav.target is not None:
                     if allowed(uav.target.pos):
                         goal = uav.target
+                        keep = getattr(self.algorithm, "keep_team", False)
+                        team = [(m, m.state) for m in uav.my_slave_list] if keep else []
                         self._step(uav, uav.target.pos, uav.move_to_target)
+                        if uav.target is None and goal.state == "Visited":
+                            for m, st in team:        # D45: ziyaret ekibi dagitmaz
+                                m.state = st
+                                m.my_leader = uav
+                                uav.my_slave_list.add(m)
                         if uav.target is None and goal.state == "Visited":
                             # ziyaret: zaman damgasi motorun saatiyle (wall/step)
                             goal.last_visited_time = current_time
                             goal.visit_count += 1
+                            # D39: ayni hedefe giden diger liderler bosa duser (cift ziyaret yok)
+                            for other in self.environment.uavs:
+                                if other is not uav and other.target is goal:
+                                    self._free_uav(other)
                 elif uav.state == "Relay" and hasattr(uav, "target_position"):
                     if allowed(uav.target_position):
                         self._step(
@@ -554,12 +595,22 @@ class SimulationEngine:
                 uav.speed = base_speed
 
     def _free_uav(self, uav: UAV) -> None:
-        uav.delete_my_slave_list()
+        if getattr(self.algorithm, "keep_team", False):
+            # D45: yalnizca kendi liderinden ayrilir; takipcileri ona bagli kalir
+            if uav.my_leader is not None:
+                uav.my_leader.my_slave_list.discard(uav)
+                uav.my_leader.my_relay_list.discard(uav)
+                uav.my_leader = None
+        else:
+            uav.delete_my_slave_list()
         uav.state = "Free"
         uav.my_leader = None
         if uav.target is not None:
-            self._free_goal(uav.target)
+            goal = uav.target
             uav.target = None
+            # D39: hedef, baska bir lider de ona gidiyorsa serbest birakilmaz
+            if not any(o.target is goal for o in self.environment.uavs):
+                self._free_goal(goal)
         if hasattr(uav, "target_position"):
             delattr(uav, "target_position")
 

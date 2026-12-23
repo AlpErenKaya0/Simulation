@@ -1,0 +1,17 @@
+[2026-12-23 00:38:16] Basladi: varyant v6f, 96 kosul, bolum 0/48000, 3 isci, olay True, durma 6.0, risk 1.0@0.9, relay True, ortak True. Uyku engeli etkin.
+[2026-12-23 00:46:04]   DOGRULAMA bolum 0: basari %28.5 (kosullar: 60/0/0/0/0/0/0/0/100/20/80/0/80/0/0/0/100/100/80/0/100/100/100/0/0/0/0/0/20/0/0/0/100/0/0/0/80/0/0/0/100/20/0/0/100/60/20/0/60/0/0/0/0/0/0/0/100/0/60/0/80/20/0/0/80/80/60/0/100/100/100/0/0/0/0/0/20/0/0/0/80/0/0/0/80/0/0/0/100/20/0/0/80/100/0/0), kopma %34, zaman asimi %38, hareketsiz adim %1
+[2026-12-23 00:46:07]   0.13 sa, bolum 3/48000 (23 bolum/sa), e 0.300, menzil 0.50, son 3: basari %67, kopma %33, karar/drone-adim 0.619, hafiza 1369, guncelleme 0
+[2026-12-23 00:51:07]   0.21 sa, bolum 372/48000 (1738 bolum/sa), e 0.281, menzil 0.50, son 240: basari %55, kopma %31, karar/drone-adim 0.206, hafiza 66598, guncelleme 8036
+[2026-12-23 00:56:13]   0.30 sa, bolum 756/48000 (2528 bolum/sa), e 0.261, menzil 0.50, son 240: basari %51, kopma %39, karar/drone-adim 0.216, hafiza 137150, guncelleme 16797
+[2026-12-23 01:09:22]   0.52 sa, bolum 945/48000 (1823 bolum/sa), e 0.251, menzil 0.50, son 240: basari %53, kopma %42, karar/drone-adim 0.229, hafiza 171408, guncelleme 21049
+[2026-12-23 01:14:25]   0.60 sa, bolum 1296/48000 (2152 bolum/sa), e 0.233, menzil 0.50, son 240: basari %62, kopma %33, karar/drone-adim 0.246, hafiza 233394, guncelleme 28746
+[2026-12-23 01:17:44]   MENZIL duvarli_ruzgarli|coklu|var|200|3|3: 0.50 -> 0.60 (bolum 1515)
+[2026-12-23 01:18:54]   MENZIL duvarli_ruzgarli|tek|yok|200|5|3: 0.50 -> 0.60 (bolum 1602)
+[2026-12-23 01:19:22]   MENZIL duvarsiz_ruzgarsiz|tek|var|100|3|3: 0.50 -> 0.60 (bolum 1632)
+[2026-12-23 01:19:24]   MENZIL duvarsiz_ruzgarsiz|tek|yok|200|5|3: 0.50 -> 0.60 (bolum 1635)
+[2026-12-23 01:19:25]   0.69 sa, bolum 1641/48000 (2393 bolum/sa), e 0.215, menzil 0.50, son 240: basari %57, kopma %38, karar/drone-adim 0.237, hafiza 292355, guncelleme 36069
+[2026-12-23 01:19:55]   MENZIL duvarli_ruzgarli|tek|var|100|3|3: 0.50 -> 0.60 (bolum 1683)
+[2026-12-23 01:20:58]   MENZIL duvarsiz_ruzgarsiz|tek|var|500|3|3: 0.50 -> 0.60 (bolum 1779)
+[2026-12-23 01:21:03]   MENZIL duvarli_ruzgarli|tek|var|500|5|10: 0.50 -> 0.60 (bolum 1785)
+[2026-12-23 01:21:38]   MENZIL duvarsiz_ruzgarsiz|tek|var|200|3|10: 0.50 -> 0.60 (bolum 1827)
+[2026-12-23 01:22:01] Durduruldu. Ayni komutla kaldigi yerden devam eder.

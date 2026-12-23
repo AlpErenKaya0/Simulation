@@ -22,7 +22,9 @@ global ogrenici diske yazilmis ham durumlardan ozellikleri yeniden hesaplar.
 
 from __future__ import annotations
 
+import bisect
 import copy
+import itertools
 import math
 import os
 import random
@@ -69,6 +71,8 @@ GOAL_DENSITY_RADIUS = 150.0
 MAX_EPISODE_STEPS = 12_000   # D22: experiments.training.DEFAULT_MAX_STEPS ile ayni
 GROUND_REACH_F = 0.8     # experiments.conditions.GROUND_REACH
 GOAL_SET_DIM = 11
+CHAIN_DIM = 3            # D34 zincir oznitelikleri
+CHAIN_DEPTH_NORM = 10.0
 UAV_SET_DIM = 15
 
 
@@ -104,11 +108,83 @@ class AgentConfig:
     step_cost: float = 0.5
     disconnect_base: float = 1.0
     switch_steps: float = 10.0
+    # D31 (17 Aralik 2026): odul surumu. 2 = yukaridaki (v2) odul. 3 = v3 odul
+    # (algorithms/model.py DroneDQNAlgorithm._reward_v3). V = gereken ziyaret, L = sinir.
+    #   ziyaret  : v3_visit_total / V (gorevin tamami = v3_visit_total)
+    #   yakin    : + v3_near x (ziyaret odulu) x (en yakin serbest hedef uzakligi / bu hedefin uzakligi)
+    #   degisim  : - v3_switch_frac x (ziyaret odulu)    (ziyaretin 1/10'u)
+    #   adim     : - v3_step_total / L ; zaman asimi: - v3_timeout
+    #   yaklasma : potansiyel temelli, Phi = - v3_shape x (en yakin drone-hedef / kosegen)
+    #   basari +v3_success ; kopma -v3_disc
+    reward_version: int = 2
+    v3_visit_total: float = 5.0
+    v3_near: float = 0.5
+    v3_switch_frac: float = 0.1
+    v3_step_total: float = 1.5
+    v3_timeout: float = 1.0
+    v3_success: float = 3.0
+    v3_disc: float = 3.0
+    v3_shape: float = 1.0
+    # D34 (19 Aralik 2026): gerginlik potansiyeli. Phi'ye - v3_tension x max(0, darbogaz/esik - v3_tension_from)
+    # eklenir (potansiyel temelli: optimal politika degismez, Ng ve ark. 1999). 0.8 = Slave takip mesafesi ve
+    # ground'lu hedeflerin insa olcusu (her halka <= 0.8 x esik iken hedefler ulasilabilir). 0 = kapali.
+    v3_tension: float = 0.0
+    v3_tension_from: float = 0.8
+    # D34: n-adimli getiri (SMDP parcalari uzerinden; 1 = eski tek adimli hedef)
+    n_step: int = 1
+    # D34: zincir oznitelikleri (gozleme 3 sutun): capaya MST derinligi, capaya yoldaki en gergin
+    # halka / esik, kendi ust halkam / esik. Capa: ground varsa ground, yoksa MST merkezi. False = eski gozlem.
+    chain_features: bool = False
     # Karar ve kesif
     keep_chunk: int = 10          # "keep" gecisleri en fazla bu kadar adimda bir kapanir
     # Kesifte "koru" olasiligi: 0.99 -> rastgele degisiklikler arasi ortalama
     # 100 adim; lider hedefine varabilir (0.95'te ~20 adim, ziyaret neredeyse yoktu).
     explore_keep_prob: float = 0.99
+    # D36 (21 Aralik 2026): olay bazli karar. Drone yalnizca bir olayda secim yapar: gorevi motorca
+    # bitti/degisti, bir hedef ziyaret edildi ya da yeniden serbest kaldi, bagi risk esigini gecti,
+    # baska bir drone karar degistirdi (kendi son degisiminden event_min_hold adim sonra) ya da
+    # event_max_wait adimdir karar vermedi. False = eski davranis (her adim karar, D6).
+    event_decisions: bool = False
+    event_max_wait: int = 50
+    event_risk_ratio: float = 0.9
+    event_risk_repeat: int = 10
+    event_min_hold: int = 5
+    # D42: sirali karar. Ayni adimda birden cok drone'un olayi varsa yalnizca en yuksek Q'lu olan
+    # karar verir; digerleri SONRAKI adimda, onun yeni rolunu gercek durumda gorerek karar verir.
+    event_stagger: bool = False
+    # D43: aday basina 6 ek ozellik (rolden bagimsiz bag bilgisi). Her aday icin "bu secimle varacagim
+    # nokta": lider -> hedef; slave -> takip ettigim drone'un 0.8 x esik gerisi; relay -> relay noktasi;
+    # keep/free -> bugunku hedef noktam ya da oldugum yer. Ozellikler: o noktada ekibim disindaki en
+    # yakin ag dugumu / esik; noktanin capaya (ground, yoksa ag merkezi) uzakligi / esik; capadan
+    # uzaklasma miktari / esik; slave/relay adayinda karsi drone'un zincir oznitelikleri (3).
+    cand_links: bool = False
+    # D45 (kullanici onayi, 21 Aralik 2026): ekip dagilmaz. Bir drone rol/hedef degistirdiginde ya da
+    # hedefini ziyaret ettiginde takipcileri (Slave/Relay) ona bagli kalir; takipci yalnizca KENDI
+    # karariyla ayrilir. False = eski kural (her atama ve ziyaret ekibi dagitir).
+    keep_team: bool = False
+    # D37: durma cezasi (odul v3). Ziyaret bekleyen hedef varken HICBIR drone'un hareket etmedigi
+    # adim basina -v3_stall_total / L (tum bolum durulursa toplam -v3_stall_total). 0 = kapali.
+    v3_stall_total: float = 0.0
+    # D41: kopma cezasi kalan sureyle olceklenir: -(v3_disc + (v3_stall_total + v3_step_total) x kalan_adim/L
+    # + v3_timeout). Boylece kopmak, o andan sona kadar durmaktan her zaman v3_disc kadar kotudur
+    # (erken kopma kacis yolu olamaz). False = sabit -v3_disc.
+    v3_disc_scaled: bool = False
+    # D38: relay kurali duzeltmesi. Relay noktasi icin aday dugumler capaya (ground; yoksa en buyuk
+    # bilesen) bagli olanlarla sinirlanir; takipcisi olan relay'in noktasi da guncellenir.
+    relay_anchor: bool = False
+    relay_spread: bool = False          # D47: ayni liderin relay'leri hatti esit boler
+    # D49 (23 Aralik 2026, kullanici istegi): adaya ekip bilgisi (+6 sutun): su anki lider payi, bu adaydan
+    # sonraki lider payi, sonraki destekci (slave+relay) payi, sahibi disinda ground'a dogrudan bagli drone
+    # payi, "ground'un tek baglantisi benim" bayragi, sahibi cikarsa capadan kopacak dugum payi.
+    cand_team: bool = False
+    # D50 (23 Aralik 2026, kullanici istegi): toparlama odulu. Darbogaz/esik > v3_recover_from iken tehlike
+    # "kurulur"; kopmadan <= v3_recover_from - 0.05'e inince v3_recover_total / (2V) odenir, bolumde en cok
+    # 2V kez (toplam <= v3_recover_total). 0 = kapali. Tavan, gorevi son anda bitirmenin getirisinden
+    # (>= 5/V + basari 3 + zaman asimi 1) kucuk tutulur: odulu "sagmak" bitirmekten kazancli olamaz.
+    v3_recover_total: float = 0.0
+    v3_recover_from: float = 0.9
+    # D39: ayni hedefe birden cok lider gidebilir (ilk varan ziyaret eder, digerleri bosa duser).
+    shared_goals: bool = False
     # Kume kodlayicilari (D20): tum hedefler / tum drone'lar
     set_hidden: int = 128
     set_layers: int = 2
@@ -120,11 +196,12 @@ class AgentConfig:
 
     @property
     def obs_dim(self) -> int:
-        return 14 + 13 + 4 + 2 + 5 + self.k_uavs * 14 + self.k_goals * 10 + SECTORS * 3 + SECTORS * 2
+        return (14 + 13 + 4 + 2 + 5 + self.k_uavs * 14 + self.k_goals * 10 + SECTORS * 3 + SECTORS * 2
+                + (CHAIN_DIM if self.chain_features else 0))
 
     @property
     def cand_dim(self) -> int:
-        return 32
+        return 32 + (6 if self.cand_links else 0) + (6 if self.cand_team else 0)
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -251,19 +328,133 @@ def articulation_points(adj: np.ndarray) -> np.ndarray:
     return art
 
 
-def compute_relay_point(node_pos: np.ndarray, leader_idx: int, exclude: Set[int]) -> np.ndarray:
-    """Lider ile, liderin ekibi disindaki en yakin ag dugumunun orta noktasi (kural, D10)."""
+def mst_edges(dist: np.ndarray) -> List[Tuple[int, int, float]]:
+    """Minimum yayilan agacin kenarlari (i, j, uzunluk); Prim, 0'dan (deterministik)."""
+    n = dist.shape[0]
+    out: List[Tuple[int, int, float]] = []
+    if n < 2:
+        return out
+    in_tree = np.zeros(n, dtype=bool)
+    in_tree[0] = True
+    best = dist[0].astype(np.float64).copy()
+    par = np.zeros(n, dtype=np.int64)
+    for _ in range(n - 1):
+        j = int(np.argmin(np.where(in_tree, np.inf, best)))
+        in_tree[j] = True
+        out.append((int(par[j]), j, float(dist[int(par[j]), j])))
+        upd = (~in_tree) & (dist[j] < best)
+        best[upd] = dist[j][upd]
+        par[upd] = j
+    return out
+
+
+def anchored_nodes(node_pos: np.ndarray, allowed: Sequence[int], thr: float, anchor: Optional[int]) -> Set[int]:
+    """D38: `allowed` dugumleri arasinda (kenar <= thr) capaya bagli bilesen. Capa None ya da
+    allowed disindaysa en buyuk bilesen (esitlikte en kucuk indeksi iceren)."""
+    allowed = sorted(int(a) for a in allowed)
+    seen: Set[int] = set()
+    comps: List[Set[int]] = []
+    for a in allowed:
+        if a in seen:
+            continue
+        comp, stack = {a}, [a]
+        while stack:
+            x = stack.pop()
+            for y in allowed:
+                if y not in comp and float(np.linalg.norm(node_pos[x] - node_pos[y])) <= thr:
+                    comp.add(y)
+                    stack.append(y)
+        seen |= comp
+        comps.append(comp)
+    if not comps:
+        return set()
+    if anchor is not None:
+        for c in comps:
+            if anchor in c:
+                return c
+    return max(comps, key=lambda c: (len(c), -min(c)))
+
+
+def compute_relay_point(node_pos: np.ndarray, leader_idx: int, exclude: Set[int],
+                        thr: Optional[float] = None, anchor: Optional[int] = None,
+                        sibs: Optional[Sequence[int]] = None, me: Optional[int] = None) -> np.ndarray:
+    """Lider ile, liderin ekibi disindaki en yakin ag dugumunun orta noktasi (kural, D10).
+    thr verilirse (D38) aday dugumler capaya bagli bilesenle sinirlanir.
+    sibs verilirse (D47) ayni liderin relay'leri (me dahil) taban dugum - lider hattini ESIT
+    boler: m relay -> m+1 esit parca; sira taban dugume yakinliga gore. m=1 orta noktadir."""
     leader_pos = node_pos[leader_idx]
     best_idx, best_d = None, np.inf
+    pool = [j for j in range(node_pos.shape[0]) if j != leader_idx and j not in exclude]
+    if thr is not None and pool:
+        keep = anchored_nodes(node_pos, pool, float(thr), anchor)
+        if keep:
+            pool = [j for j in pool if j in keep]
     for j in range(node_pos.shape[0]):
-        if j == leader_idx or j in exclude:
+        if j not in pool:
             continue
         d = float(np.linalg.norm(node_pos[j] - leader_pos))
         if d < best_d:
             best_idx, best_d = j, d
     if best_idx is None:
         return leader_pos.copy()
+    if sibs is not None and me is not None and len(sibs) > 1:
+        base = node_pos[best_idx]
+        order = sorted((int(x) for x in sibs), key=lambda x: (float(np.linalg.norm(node_pos[x] - base)), x))
+        frac = (order.index(int(me)) + 1) / (len(order) + 1.0)
+        return base + frac * (leader_pos - base)
     return (leader_pos + node_pos[best_idx]) / 2.0
+
+
+def chain_structure(dist: np.ndarray, anchor: Optional[int]) -> Tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+    """D34: minimum yayilan agaci (MST) capadan koklendirir.
+
+    MST'de iki dugum arasindaki yol, en uzun halkasi en kisa olan yoldur (minimax yol):
+    bir dugumun capaya 'en saglam' baglanti yolu budur. Doner (dugum basina):
+      depth  : capaya halka sayisi
+      pathmax: bu yoldaki en uzun halka (piksel)
+      up     : capaya dogru ilk halkanin uzunlugu (piksel)
+      anchor : kullanilan capa. anchor None ise MST merkezi (agacta en kucuk eksantriklik,
+               esitlikte en kucuk indeks)."""
+    n = dist.shape[0]
+    z = np.zeros(n)
+    if n < 2:
+        return z.astype(np.int64), z, z, 0
+    # Prim (0'dan); kenarlar
+    in_tree = np.zeros(n, dtype=bool)
+    in_tree[0] = True
+    best = dist[0].astype(np.float64).copy()
+    par = np.zeros(n, dtype=np.int64)
+    adj: List[List[int]] = [[] for _ in range(n)]
+    for _ in range(n - 1):
+        masked = np.where(in_tree, np.inf, best)
+        j = int(np.argmin(masked))
+        in_tree[j] = True
+        adj[j].append(int(par[j]))
+        adj[int(par[j])].append(j)
+        upd = (~in_tree) & (dist[j] < best)
+        best[upd] = dist[j][upd]
+        par[upd] = j
+
+    def bfs(root: int):
+        depth = np.full(n, -1, dtype=np.int64)
+        up = np.zeros(n)
+        pmax = np.zeros(n)
+        depth[root] = 0
+        queue = [root]
+        for u in queue:
+            for v in sorted(adj[u]):
+                if depth[v] < 0:
+                    depth[v] = depth[u] + 1
+                    up[v] = dist[u, v]
+                    pmax[v] = max(pmax[u], up[v])
+                    queue.append(v)
+        return depth, pmax, up
+
+    if anchor is None:
+        ecc = [int(bfs(r)[0].max()) for r in range(n)]
+        anchor = int(np.argmin(ecc))
+    depth, pmax, up = bfs(int(anchor))
+    return depth, pmax, up, int(anchor)
 
 
 # ====================================================================== #
@@ -426,6 +617,13 @@ class Features:
         self.follower_of = np.where(follows, snap.leader, -1)
         self.followers = np.array([int((self.follower_of == v).sum()) for v in range(n)]) if n else np.zeros(0, int)
         self.cur_point, self.cur_valid = self._current_points()
+        if cfg.chain_features:
+            depth, pmax, up, _ = chain_structure(self.dist_nn, n if self.has_ground else None)
+            self.chain = np.column_stack([
+                np.minimum(depth[:n], CHAIN_DEPTH_NORM) / CHAIN_DEPTH_NORM,
+                np.minimum(pmax[:n] / thr, 2.0) / 2.0,
+                np.minimum(up[:n] / thr, 2.0) / 2.0,
+            ])
 
     # ------------------------------------------------------------------ #
     def _current_points(self) -> Tuple[np.ndarray, np.ndarray]:
@@ -583,6 +781,8 @@ class Features:
             rows = np.repeat(np.arange(k), n).reshape(k, n)
             np.add.at(uhist, (rows[mask], idx[mask]), 1.0)
         out.append(np.log1p(uhist) / math.log1p(MAX_UAVS_NORM))
+        if cfg.chain_features:                      # D34: en sonda (genisletmede sifir sutunlar buraya)
+            out.append(self.chain[drones])
 
         obs = np.concatenate(out, axis=1).astype(np.float32)
         if obs.shape[1] != cfg.obs_dim:
@@ -656,6 +856,8 @@ class Features:
         ref: List[int] = []
         L = cfg.max_goal_candidates
         free_idx = np.flatnonzero(self.free_goal)
+        if getattr(cfg, "shared_goals", False):      # D39: atanmis hedef de lider adayi
+            free_idx = np.flatnonzero(self.free_goal | ((s.goal_state == 1) & self.pending))
         for d in drones:
             d = int(d)
             owner.append(d); kind.append(KEEP); ref.append(-1)
@@ -685,7 +887,7 @@ class Features:
         s, thr = self.s, self.thr
         n = s.n
         R = owner.shape[0]
-        f = np.zeros((R, 32))
+        f = np.zeros((R, self.cfg.cand_dim))
         f[np.arange(R), kind] = 1.0                       # 0..4 tur
         f[:, 5] = kind != KEEP                            # degisim mi
         me = s.pos[owner]
@@ -725,6 +927,67 @@ class Features:
             f[k_ur, 18] = np.minimum(self.followers[v], 4) / 4.0
             f[k_ur, 19:23] = _rel_block(me[k_ur], self.cur_point[v], self.cur_valid[v], thr)
         f[k_keep, 23] = np.minimum(s.t_role[owner[k_keep]], TIME_CAP) / TIME_CAP
+        if getattr(self.cfg, "cand_links", False) and R:  # D43
+            dest = np.where(ok[:, None], pt, me)
+            ks = kind == KSLAVE
+            if ks.any():
+                vv = s.pos[ref[ks]]
+                dv = me[ks] - vv
+                dd = np.linalg.norm(dv, axis=1)
+                hold = 0.8 * thr
+                scale = np.where(dd > hold, hold / np.maximum(dd, 1e-9), 1.0)
+                dest[ks] = vv + dv * scale[:, None]
+            anchor_idx = n if self.has_ground else None
+            for i in np.flatnonzero(kind == KRELAY):
+                o_, v_ = int(owner[i]), int(ref[i])
+                excl = {o_} | {int(x) for x in np.flatnonzero(self.follower_of == v_)}
+                if getattr(self.cfg, "relay_anchor", False):
+                    sb = None
+                    if getattr(self.cfg, "relay_spread", False):
+                        sb = sorted({o_} | {int(x) for x in np.flatnonzero((self.follower_of == v_) & (s.role == RELAY))})
+                    dest[i] = compute_relay_point(self.nodes, v_, excl, thr, anchor_idx, sb, o_)
+                else:
+                    dest[i] = compute_relay_point(self.nodes, v_, excl)
+            nn_ = self.nodes.shape[0]
+            team = np.zeros((R, nn_), dtype=bool)
+            team[np.arange(R), owner] = True
+            team[:, :n] |= self.follower_of[None, :] == owner[:, None]
+            dn = np.linalg.norm(dest[:, None, :] - self.nodes[None, :, :], axis=2)
+            dn = np.where(team, np.inf, dn)
+            f[:, 32] = np.minimum(dn.min(axis=1) / thr, DIST_CLIP) / DIST_CLIP
+            anchor = self.nodes[n] if self.has_ground else self.nodes.mean(axis=0)
+            da = np.linalg.norm(dest - anchor, axis=1)
+            ma = np.linalg.norm(me - anchor, axis=1)
+            f[:, 33] = np.minimum(da / thr, DIST_CLIP) / DIST_CLIP
+            f[:, 34] = np.clip((da - ma) / thr, -2.0, 2.0) / 2.0
+            if getattr(self.cfg, "chain_features", False) and k_ur.any():
+                f[k_ur, 35:38] = self.chain[ref[k_ur]]
+        if getattr(self.cfg, "cand_team", False) and R:   # D49
+            c0 = 32 + (6 if getattr(self.cfg, "cand_links", False) else 0)
+            is_lead = s.role == LEADER
+            nl = float(is_lead.sum())
+            own_lead = is_lead[owner]
+            to_lead = kind == KLEADER
+            keep = kind == KEEP
+            after = nl + np.where(keep, 0.0, to_lead.astype(float) - own_lead.astype(float))
+            sup = float(((s.role == SLAVE) | (s.role == RELAY)).sum())
+            own_sup = ((s.role == SLAVE) | (s.role == RELAY))[owner]
+            to_sup = (kind == KSLAVE) | (kind == KRELAY)
+            sup_after = sup + np.where(keep, 0.0, to_sup.astype(float) - own_sup.astype(float))
+            f[:, c0] = nl / n
+            f[:, c0 + 1] = after / n
+            f[:, c0 + 2] = sup_after / n
+            adjm = (self.dist_nn <= thr) & ~np.eye(self.nodes.shape[0], dtype=bool)
+            if self.has_ground:
+                gadj = adjm[n, :n]
+                f[:, c0 + 3] = (gadj.sum() - gadj[owner]) / n
+                f[:, c0 + 4] = gadj[owner] & (gadj.sum() == 1)
+            cut = np.zeros(n)
+            for d in np.flatnonzero(self.articulation):
+                rest = [x for x in range(self.nodes.shape[0]) if x != d]
+                comp = anchored_nodes(self.nodes, rest, thr, n if self.has_ground else None)
+                cut[d] = (len(rest) - len(comp)) / n
+            f[:, c0 + 5] = cut[owner]
         f[:, 28] = np.minimum(self.followers[owner], 4) / 4.0
         f[:, 29] = self.articulation[owner]
         f[:, 30] = float(self.has_ground)
@@ -745,7 +1008,14 @@ class VirtualRoles:
     rolleri uretir ve iki drone ayni hedefe ya da birbirine (dongu) yonelmez.
     """
 
-    def __init__(self, snap: Snapshot, node_pos: np.ndarray) -> None:
+    def __init__(self, snap: Snapshot, node_pos: np.ndarray, relay_anchor: bool = False,
+                 shared_goals: bool = False, keep_team: bool = False, relay_spread: bool = False) -> None:
+        self.keep_team = keep_team
+        self.relay_spread = relay_spread
+        self.relay_anchor = relay_anchor
+        self.shared_goals = shared_goals
+        self.thr = float(snap.thr)
+        self.anchor = snap.n if snap.ground is not None else None
         self.role = snap.role.copy()
         self.target = snap.target.copy()
         self.leader = snap.leader.copy()
@@ -770,6 +1040,9 @@ class VirtualRoles:
         if kind == KFREE:
             return self.role[d] != FREE
         if kind == KLEADER:
+            if self.shared_goals:                 # D39: Visited olmayan her hedef, kendi hedefi haric
+                return (self.goal_state[ref] != 2
+                        and not (self.role[d] == LEADER and self.target[d] == ref))
             return (self.goal_state[ref] == 0 and ref not in self.released
                     and not (self.role[d] == LEADER and self.target[d] == ref))
         if ref == d or self._cycle(d, ref):
@@ -783,13 +1056,17 @@ class VirtualRoles:
 
     def _release(self, d: int, new_kind: int) -> None:
         g = int(self.target[d])
-        if g >= 0 and self.goal_state[g] == 1:
+        shared = self.shared_goals and g >= 0 and any(
+            x != d and self.role[x] == LEADER and self.target[x] == g for x in range(len(self.role)))
+        if g >= 0 and self.goal_state[g] == 1 and not shared:
             self.goal_state[g] = 0
             self.released.add(g)
         self.target[d] = -1
         self.leader[d] = -1
         self.relay[d] = np.nan
         self.role[d] = FREE
+        if self.keep_team:                        # D45: takipciler bagli kalir
+            return
         stage = APPLY_STAGE[new_kind]
         for x in range(len(self.role)):
             if self.role[x] not in (SLAVE, RELAY) or self.leader[x] != d:
@@ -815,7 +1092,13 @@ class VirtualRoles:
             self.role[d], self.leader[d] = RELAY, ref
             exclude = {d} | {x for x in range(len(self.role))
                              if self.role[x] in (SLAVE, RELAY) and self.leader[x] == ref}
-            point = compute_relay_point(self.node_pos, ref, exclude)
+            if self.relay_anchor:
+                sb = None
+                if self.relay_spread:
+                    sb = [x for x in range(len(self.role)) if self.role[x] == RELAY and self.leader[x] == ref]
+                point = compute_relay_point(self.node_pos, ref, exclude, self.thr, self.anchor, sb, d)
+            else:
+                point = compute_relay_point(self.node_pos, ref, exclude)
             self.relay[d] = point
         self.new_kind[d] = kind
         return point
@@ -935,6 +1218,60 @@ class ReplayBuffer:
 
     def sample(self, n: int, rng: random.Random) -> List[Transition]:
         return rng.sample(self.data, n)
+
+
+class StratifiedReplay:
+    """D34: kosul grubu basina kotali hafiza (FIFO yerine).
+
+    Her grup (anahtar) kapasitenin esit payini alir: kota = kapasite / gorulen grup sayisi.
+    Hafiza doluyken kotasinin altindaki grup, en buyuk gruptan rastgele bir ornegi atarak
+    yer acar; kotasindaki grup kendi icinde rezervuar ornekleme yapar (Vitter 1985): grubun
+    TUM gecmisinden esit olasilikli bir ornek tutulur, eski deneyim silinmez (Isele ve Cosgun
+    2018). Ornekleme hafizadaki tum gecislerden esit olasiliklidir (yerine koyarak);
+    gruplar dolunca her grup esit temsil edilir."""
+
+    def __init__(self, capacity: int, seed: int = 0) -> None:
+        self.capacity = int(capacity)
+        self.buckets: Dict[str, List[Transition]] = {}
+        self.seen: Dict[str, int] = {}
+        self.total = 0
+        self.rng = random.Random(seed)
+
+    def __len__(self) -> int:
+        return self.total
+
+    def append(self, t: Transition, key: str = "") -> None:
+        b = self.buckets.setdefault(key, [])
+        self.seen[key] = self.seen.get(key, 0) + 1
+        if self.total < self.capacity:
+            b.append(t)
+            self.total += 1
+            return
+        quota = self.capacity // len(self.buckets)
+        if len(b) < quota:
+            big = max(self.buckets, key=lambda k: len(self.buckets[k]))
+            bb = self.buckets[big]
+            j = self.rng.randrange(len(bb))
+            bb[j] = bb[-1]
+            bb.pop()
+            b.append(t)
+        else:
+            j = self.rng.randrange(self.seen[key])
+            if j < len(b):
+                b[j] = t
+
+    def sample(self, n: int, rng: random.Random) -> List[Transition]:
+        keys = [k for k in self.buckets if self.buckets[k]]
+        cum = list(itertools.accumulate(len(self.buckets[k]) for k in keys))
+        out = []
+        for _ in range(n):
+            i = rng.randrange(cum[-1])
+            g = bisect.bisect_right(cum, i)
+            out.append(self.buckets[keys[g]][i - (cum[g - 1] if g else 0)])
+        return out
+
+    def sizes(self) -> Dict[str, int]:
+        return {k: len(v) for k, v in self.buckets.items()}
 
 
 def _pad(arrs: Sequence[Optional[np.ndarray]], dim: int) -> Tuple[np.ndarray, np.ndarray]:
@@ -1082,3 +1419,53 @@ def load_checkpoint(path: str, with_optimizer: bool = True) -> Tuple[Learner, Di
     learner = Learner(AgentConfig.from_dict(payload["config"]))
     learner.load_state(payload, with_optimizer=with_optimizer)
     return learner, payload.get("extra", {})
+
+
+def widen_learner(old: Learner, new_cfg: AgentConfig) -> Learner:
+    """D34: islevi koruyan genisletme (Net2Net, Chen ve ark. 2016).
+
+    Yeni gozlem sutunlari (zincir oznitelikleri) gozlem vektorunun SONUNA eklenir; ilk
+    katmanda bu sutunlarin agirliklari SIFIR baslatilir. Boylece genisletilmis ag, her
+    girdide eski agla ayni Q degerlerini uretir; yeni bilgiyi kullanmayi egitimle ogrenir.
+    Online, hedef ag ve AdamW momentleri (yeni sutunlar icin sifir) tasinir.
+    Yalnizca gozlem boyutu ve agirlik tasimayan alanlar (odul, n-step) farkli olabilir."""
+    struct = ("hidden", "head_hidden", "enc_layers", "head_layers", "set_hidden", "set_layers",
+              "k_uavs", "k_goals")
+    for f in struct:
+        if getattr(old.cfg, f) != getattr(new_cfg, f):
+            raise ValueError(f"Genisletme: yapisal alan farkli: {f}")
+    O_old, O_new = old.cfg.obs_dim, new_cfg.obs_dim
+    extra = O_new - O_old
+    if extra < 0:
+        raise ValueError("Genisletme: gozlem kuculemez")
+    key = "obs_enc.0.weight"
+    new = Learner(new_cfg)
+
+    def pad(v: torch.Tensor) -> torch.Tensor:
+        w = torch.zeros((v.shape[0], v.shape[1] + extra), dtype=v.dtype)
+        w[:, :O_old] = v[:, :O_old]
+        w[:, O_old + extra:] = v[:, O_old:]
+        return w
+
+    for src, dst in ((old.online, new.online), (old.target, new.target)):
+        sd = src.state_dict()
+        nsd = dst.state_dict()
+        for k, v in sd.items():
+            if nsd[k].shape == v.shape:
+                nsd[k] = v.clone()
+            elif k == key:
+                nsd[k] = pad(v)
+            else:
+                raise ValueError(f"Genisletme: beklenmeyen sekil {k}")
+        dst.load_state_dict(nsd)
+    # AdamW durumu: parametre sirasi iki agda ayni
+    names = [n for n, _ in old.online.named_parameters()]
+    osd = old.optimizer.state_dict()
+    for i, st in osd["state"].items():
+        if names[i] == key:
+            for m in ("exp_avg", "exp_avg_sq"):
+                if m in st:
+                    st[m] = pad(st[m])
+    new.optimizer.load_state_dict(osd)
+    new.updates = old.updates
+    return new

@@ -30,10 +30,10 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from algorithms.reinforcementagent import (
-    C_SWITCH, FREE, KEEP, KFREE, KINDS, KLEADER, KRELAY, KSLAVE, LEADER,
+    C_DISCONNECT, C_STEP, C_SUCCESS, C_SWITCH, C_VISIT, DIAG, FREE, KEEP, KFREE, KINDS, KLEADER, KRELAY, KSLAVE, LEADER,
     MAX_EPISODE_STEPS, N_COMP, RELAY, ROLE_INDEX, SLAVE, AgentConfig, Features,
     Learner, ReplayBuffer, Snapshot, Transition, VirtualRoles, bottleneck_edge,
-    compute_relay_point, pairwise_distances, switch_penalty, team_reward,
+    compute_relay_point, mst_edges, pairwise_distances, switch_penalty, team_reward,
 )
 from simulation_core.algorithm_api import (
     AlgorithmPlan, GoalAssignment, Position, RelayAssignment, SimulationAlgorithm,
@@ -80,6 +80,7 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
         self.warmup = warmup
         self.train_every = train_every
         self.transitions_pushed = 0
+        self._nq: Dict[int, List[Transition]] = {}     # D34 n-step kuyruklari (drone basina)
         # Dis baglantilar (kayit, yeniden oynatma)
         self.recorder = None                      # .decision(dict) / .transition(dict)
         self.forced: Optional[Dict[int, List[dict]]] = None   # adim -> kayitli kararlar
@@ -93,6 +94,7 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
 
     def reset(self) -> None:
         self.step = 0
+        self._nq = {}
         self.goal_pos: Optional[np.ndarray] = None
         self._ids: List[int] = []
         self._gids: List[int] = []
@@ -103,6 +105,20 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
         self.open: Dict[int, dict] = {}
         self.expected: Dict[int, tuple] = {}
         self.changed_now: set = set()
+        # D36 olay bazli karar durumu
+        self.last_decision: Optional[np.ndarray] = None
+        self.engine_changed: set = set()
+        self.peer_changed: set = set()
+        self.prev_goal_sig: Optional[bytes] = None
+        self.risk_prev: set = set()
+        self.risk_last: Dict[int, int] = {}
+        self.pending: set = set()         # D42: karari sonraki adima ertelenen drone'lar
+        self.decision_points = 0          # olcum: kac (drone, adim) karar ani
+        self.stall_steps = 0              # olcum: hicbir drone'un hareket etmedigi adim
+        self.rec_armed = False            # D50: tehlike bolgesine girildi
+        self.rec_count = 0
+        self.rec_sum = 0.0
+        self.ratio_now = 0.0
         self.prev_visited = 0
         self.episode_reward = np.zeros(N_COMP)
         self.decision_changes = 0
@@ -185,6 +201,57 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
     # ------------------------------------------------------------------ #
     # Plan                                                               #
     # ------------------------------------------------------------------ #
+    # D38 / D39: motorun bu algoritma icin actigi davranislar (engine getattr ile okur)
+    @property
+    def relay_in_place(self) -> bool:
+        return bool(getattr(self.cfg, "relay_anchor", False))
+
+    @property
+    def keep_team(self) -> bool:
+        return bool(getattr(self.cfg, "keep_team", False))
+
+    @property
+    def shared_goals(self) -> bool:
+        return bool(getattr(self.cfg, "shared_goals", False))
+
+    def _events(self, snap: Snapshot) -> np.ndarray:
+        """D36: bu adimda hangi drone'lar karar verir."""
+        cfg, n = self.cfg, snap.n
+        if self.last_decision is None or len(self.last_decision) != n:
+            self.last_decision = np.full(n, -1, dtype=np.int64)
+        ev = self.last_decision < 0                                   # ilk adim
+        for d in self.pending:                                        # D42: ertelenen kararlar
+            if d < n:
+                ev[d] = True
+        self.pending = set()
+        for d in self.engine_changed:                                 # gorevi motor bitirdi/degistirdi
+            if d < n:
+                ev[d] = True
+        self.engine_changed = set()
+        need = snap.goal_need if snap.goal_need is not None else np.zeros(snap.m)
+        sig = (snap.goal_state == 2).tobytes() + np.asarray(need).tobytes()
+        if self.prev_goal_sig is not None and sig != self.prev_goal_sig:
+            ev[:] = True                                              # ziyaret / yeniden serbest
+        self.prev_goal_sig = sig
+        nodes = snap.pos if snap.ground is None else np.vstack([snap.pos, snap.ground[None, :]])
+        thr = snap.thr if snap.thr > 0 else 1.0
+        risky = set()
+        for i, j, length in mst_edges(pairwise_distances(nodes)):
+            if length / thr > cfg.event_risk_ratio:
+                risky |= {x for x in (i, j) if x < n}
+        for d in risky:                                               # bag risk esigini gecti
+            if d not in self.risk_prev or self.step - self.risk_last.get(d, -10**9) >= cfg.event_risk_repeat:
+                ev[d] = True
+                self.risk_last[d] = self.step
+        self.risk_prev = risky
+        if self.peer_changed:                                         # baska drone karar degistirdi
+            for d in range(n):
+                if d not in self.peer_changed and self.step - self.last_switch[d] >= cfg.event_min_hold:
+                    ev[d] = True
+        self.peer_changed = set()
+        ev |= (self.step - self.last_decision) >= cfg.event_max_wait  # emniyet zamanlayicisi
+        return ev
+
     def build_plan(self, context: SimulationContext) -> AlgorithmPlan:
         if not context.uavs or not context.goals:
             return AlgorithmPlan.empty()
@@ -194,6 +261,13 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
             return AlgorithmPlan.empty()
 
         snap = self.snapshot(context)
+        ev = None
+        if getattr(self.cfg, "event_decisions", False) and self.forced is None:
+            ev = self._events(snap)
+            if not ev.any():                       # olay yok: ag calismaz, herkes gorevini surdurur
+                self.changed_now = set()
+                upd = self._dynamic_relay_updates(context) if DYNAMIC_RELAY else []
+                return AlgorithmPlan(relay_assignments=tuple(upd)) if upd else AlgorithmPlan.empty()
         feats = Features(snap, self.cfg)
         n = snap.n
         obs = feats.observations()
@@ -211,7 +285,9 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
             qt = np.zeros(owner.shape[0])
 
         # --- secim (ayni adimdaki kararlar sirayla, gecerlilik denetimiyle) --- #
-        virt = VirtualRoles(snap, feats.nodes)      # ground varsa relay noktasi icin dugum
+        virt = VirtualRoles(snap, feats.nodes, relay_anchor=self.relay_in_place,
+                            shared_goals=self.shared_goals, keep_team=self.keep_team,
+                            relay_spread=bool(getattr(self.cfg, "relay_spread", False)))   # ground varsa relay noktasi icin dugum
         chosen = np.zeros(n, dtype=int)            # satir indeksi
         explored = np.zeros(n, dtype=bool)
         relay_point: Dict[int, np.ndarray] = {}
@@ -223,9 +299,20 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
         else:
             best = np.array([qt[r].max() for r in rows_of])
             sequence = sorted(range(n), key=lambda d: (-best[d], d))
+        if ev is not None:
+            if getattr(self.cfg, "event_stagger", False) and int(ev.sum()) > 1:
+                top = next(d for d in sequence if ev[d])              # D42: bu adimda yalnizca o
+                self.pending = {d for d in range(n) if ev[d] and d != top}
+                ev = np.zeros(n, dtype=bool)
+                ev[top] = True
+            self.last_decision[ev] = self.step
+            self.decision_points += int(ev.sum())
         for pos_i, d in enumerate(sequence):
             rows = rows_of[d]
             pick = rows[0]                                       # keep
+            if ev is not None and not ev[d]:
+                chosen[d] = pick                                 # D36: olayi yok, gorevini surdurur
+                continue
             if forced is not None:
                 rec = forced_by.get(d)
                 if rec is not None:
@@ -235,7 +322,7 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
                     pick = hit[0]
             elif self.epsilon > 0 and self.rng.random() < self.epsilon:
                 explored[d] = True
-                if self.rng.random() >= self.cfg.explore_keep_prob:
+                if ev is not None or self.rng.random() >= self.cfg.explore_keep_prob:
                     valid = [r for r in rows if virt.valid(d, kind[r], ref[r])]
                     pick = self.rng.choice(valid)
             else:
@@ -255,13 +342,15 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
             boundary = self.cfg.keep_chunk > 0 and self.step % self.cfg.keep_chunk == 0
             packed = snap.pack()
             for d in range(n):
+                if ev is not None and not ev[d]:
+                    continue                                     # D36: parca yalnizca olayda kapanir/acilir
                 rows = rows_of[d]
                 o, c = obs[d].astype(np.float16), cf[rows].astype(np.float16)
                 gs, us = gset[d].astype(np.float16), uset[d].astype(np.float16)
                 act = int(chosen[d] - rows[0])
                 change = kind[chosen[d]] != KEEP
                 cur = self.open.get(d)
-                if cur is not None and (change or boundary):
+                if cur is not None and (change or boundary or ev is not None):
                     self._close(d, cur, (o, gs, us, c), packed, done=False)
                     cur = None
                 if cur is None:
@@ -273,6 +362,8 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
 
         # --- kayit: karar degisiklikleri --- #
         self.changed_now = {d for d in range(n) if kind[chosen[d]] != KEEP}
+        if ev is not None:
+            self.peer_changed = set(self.changed_now)
         for d in sorted(self.changed_now, key=lambda x: order_pos[x]):
             self.decision_changes += 1
             self.last_switch[d] = self.step
@@ -336,12 +427,31 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
         for u in uavs:
             if u.state != "Relay" or u.leader_id not in index:
                 continue
-            if any(o.state in ("Slave", "Relay") and o.leader_id == u.id for o in uavs):
+            fix = self.relay_in_place
+            if not fix and any(o.state in ("Slave", "Relay") and o.leader_id == u.id for o in uavs):
                 continue
             leader_id = u.leader_id
             exclude = {index[u.id]} | {index[o.id] for o in uavs
                                        if o.state in ("Slave", "Relay") and o.leader_id == leader_id}
-            point = compute_relay_point(node_pos, index[leader_id], exclude)
+            if fix:
+                # D38: kendi alt agaci (takipcileri ve onlarin takipcileri) da aday olamaz
+                grew = True
+                while grew:
+                    grew = False
+                    for o in uavs:
+                        if (o.state in ("Slave", "Relay") and o.leader_id in index
+                                and index[o.leader_id] in exclude and o.leader_id != leader_id
+                                and index[o.id] not in exclude):
+                            exclude.add(index[o.id])
+                            grew = True
+                anchor = len(uavs) if context.ground is not None else None
+                sb = None
+                if getattr(self.cfg, "relay_spread", False):     # D47
+                    sb = [index[o.id] for o in uavs if o.state == "Relay" and o.leader_id == leader_id]
+                point = compute_relay_point(node_pos, index[leader_id], exclude, float(context.comm_thr), anchor,
+                                            sb, index[u.id])
+            else:
+                point = compute_relay_point(node_pos, index[leader_id], exclude)
             if u.relay_target is not None:
                 if float(np.hypot(point[0] - u.relay_target.x, point[1] - u.relay_target.y)) < RELAY_UPDATE_MIN_SHIFT:
                     continue
@@ -362,10 +472,7 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
         )
         self.transitions_pushed += 1
         if self.training and self.replay is not None:
-            self.replay.append(t)
-            if (len(self.replay) >= max(self.warmup, self.cfg.batch_size)
-                    and self.transitions_pushed % self.train_every == 0):
-                self.learner.train_batch(self.replay.sample(self.cfg.batch_size, self.rng))
+            self._push_nstep(d, t)
         if self.recorder is not None:
             self.recorder.transition({
                 "drone": d, "kind": cur["kind"], "ref": cur["ref"], "action": cur["action"],
@@ -374,6 +481,52 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
                 "reward": cur["R"].astype(np.float32), "discount": float(cur["disc"]), "done": done,
             })
         self.open.pop(d, None)
+
+    # ------------------------------------------------------------------ #
+    # D34: n-adimli getiri                                               #
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def combine(seq: List[Transition]) -> Transition:
+        """Ayni drone'un ardisik SMDP gecisleri -> tek gecis:
+        R = R_1 + g_1 R_2 + g_1 g_2 R_3 + ... ; indirim = g_1 g_2 ... ; sonraki durum = sonuncununki."""
+        R = np.zeros(N_COMP)
+        disc = 1.0
+        for x in seq:
+            R += disc * x.reward.astype(np.float64)
+            disc *= float(x.discount)
+        a, z = seq[0], seq[-1]
+        return Transition(obs=a.obs, gset=a.gset, uset=a.uset, cands=a.cands, action=a.action,
+                          reward=R.astype(np.float32), discount=disc, done=z.done,
+                          next_obs=z.next_obs, next_gset=z.next_gset, next_uset=z.next_uset,
+                          next_cands=z.next_cands)
+
+    def _emit(self, t: Transition) -> None:
+        self.replay.append(t)
+        if (len(self.replay) >= max(self.warmup, self.cfg.batch_size)
+                and self.transitions_pushed % self.train_every == 0):
+            self.learner.train_batch(self.replay.sample(self.cfg.batch_size, self.rng))
+
+    def _push_nstep(self, d: int, t: Transition) -> None:
+        n = max(1, int(getattr(self.cfg, "n_step", 1)))
+        if n == 1:
+            self._emit(t)
+            return
+        q = self._nq.setdefault(d, [])
+        q.append(t)
+        if t.done:                       # terminal: kuyruk sona kadar kisaltilmis getirilerle bosalir
+            self._flush_drone(d)
+        elif len(q) >= n:
+            self._emit(self.combine(q[:n]))
+            q.pop(0)
+
+    def _flush_drone(self, d: int) -> None:
+        q = self._nq.pop(d, [])
+        for i in range(len(q)):
+            self._emit(self.combine(q[i:]))
+
+    def _flush_all(self) -> None:
+        for d in sorted(self._nq):
+            self._flush_drone(d)
 
     def _close_all(self, next_ctx: Optional[SimulationContext], done: bool) -> None:
         if not self.open:
@@ -397,6 +550,87 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
     # ------------------------------------------------------------------ #
     # Adim sonu                                                          #
     # ------------------------------------------------------------------ #
+    # ------------------------------------------------------------------ #
+    # v3 odul (D31)                                                      #
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _visitable(ctx: SimulationContext, need: np.ndarray) -> np.ndarray:
+        """Su an ziyaret edilebilir hedefler: ihtiyac var ve beklemede (Visited) degil.
+        Hepsi beklemedeyse ihtiyaci olanlar (yaklasma potansiyeli surekli kalsin)."""
+        ok = np.array([need[j] > 0 and g.state != "Visited" for j, g in enumerate(ctx.goals)], bool)
+        return ok if ok.any() else need > 0
+
+    def _phi(self, ctx: SimulationContext, need: np.ndarray) -> float:
+        ok = self._visitable(ctx, need)
+        if not ok.any():
+            return 0.0
+        P = np.array([[u.position.x, u.position.y] for u in ctx.uavs], float)
+        G = np.array([[g.position.x, g.position.y] for g in ctx.goals], float)[ok]
+        dmin = float(np.min(np.linalg.norm(P[:, None, :] - G[None, :, :], axis=2)))
+        phi = -self.cfg.v3_shape * dmin / DIAG
+        lam = float(getattr(self.cfg, "v3_tension", 0.0))
+        if lam > 0:                     # D34: gerginlik (agin en uzun gerekli halkasi / esik)
+            if ctx.ground is not None:
+                P = np.vstack([P, [[ctx.ground.position.x, ctx.ground.position.y]]])
+            thr = ctx.comm_thr if ctx.comm_thr > 0 else 1.0
+            ratio = bottleneck_edge(pairwise_distances(P))[0] / thr
+            phi -= lam * max(0.0, ratio - float(getattr(self.cfg, "v3_tension_from", 0.8)))
+        return phi
+
+    def _reward_v3(self, context, next_context, K: int, disconnected: bool, success: bool, limit: int):
+        cfg = self.cfg
+        need0 = self.goal_need(context)
+        need1 = self.goal_need(next_context)
+        V = max(int(K * len(next_context.goals)), 1)
+        pv = cfg.v3_visit_total / V
+        timeout = self.step >= limit
+        r = np.zeros(N_COMP)
+        # ziyaret + en yakin hedef eki (onceki adimin suru merkezine gore)
+        hit = np.flatnonzero(need1 < need0)
+        if hit.size:
+            cen = np.array([[u.position.x, u.position.y] for u in context.uavs], float).mean(0)
+            G = np.array([[g.position.x, g.position.y] for g in context.goals], float)
+            dist = np.linalg.norm(G - cen, axis=1)
+            ok = self._visitable(context, need0)
+            dmin = float(dist[ok].min()) if ok.any() else 0.0
+            for j in hit:
+                n = int(need0[j] - need1[j])
+                r[C_VISIT] += n * pv * (1.0 + cfg.v3_near * dmin / max(float(dist[j]), 1e-6))
+        # adim + yaklasma (potansiyel temelli: gamma * Phi' - Phi; terminalde Phi' = 0)
+        terminal = disconnected or success or timeout
+        r[C_STEP] = -cfg.v3_step_total / max(int(limit), 1)
+        r[C_STEP] += cfg.gamma * (0.0 if terminal else self._phi(next_context, need1)) - self._phi(context, need0)
+        if disconnected:
+            r[C_DISCONNECT] = -cfg.v3_disc
+            if getattr(cfg, "v3_disc_scaled", False):      # D41
+                left = max(0, int(limit) - self.step) / max(int(limit), 1)
+                r[C_DISCONNECT] -= ((float(getattr(cfg, "v3_stall_total", 0.0)) + cfg.v3_step_total) * left
+                                    + cfg.v3_timeout)
+        elif success:
+            r[C_SUCCESS] = cfg.v3_success
+        elif timeout:
+            r[C_STEP] -= cfg.v3_timeout
+        rec = float(getattr(cfg, "v3_recover_total", 0.0))
+        if rec > 0:                                # D50: toparlama odulu (tavanli)
+            frm = float(getattr(cfg, "v3_recover_from", 0.9))
+            if self.ratio_now > frm:
+                self.rec_armed = True
+            elif self.rec_armed and self.ratio_now <= frm - 0.05 and not disconnected:
+                self.rec_armed = False
+                if self.rec_count < 2 * V:
+                    self.rec_count += 1
+                    pay = rec / (2 * V)
+                    self.rec_sum += pay
+                    r[C_DISCONNECT] += pay
+        stall = float(getattr(cfg, "v3_stall_total", 0.0))
+        if stall > 0 and int(need0.sum()) > 0:     # D37: kimse hareket etmediyse durma cezasi
+            prev = {u.id: u.position for u in context.uavs}
+            moved = any(abs(u.position.x - prev[u.id].x) + abs(u.position.y - prev[u.id].y) > 1e-6
+                        for u in next_context.uavs if u.id in prev)
+            if not moved:
+                r[C_STEP] -= stall / max(int(limit), 1)
+        return r, -cfg.v3_switch_frac * pv
+
     def finish_step(self, context: SimulationContext, next_context: SimulationContext) -> Optional[str]:
         if self.goal_pos is None:
             return None
@@ -406,6 +640,8 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
             p = prev.get(u.id)
             self.motion[i] = (u.position.x - p.position.x, u.position.y - p.position.y) if p else (0.0, 0.0)
         self.step += 1
+        if float(np.abs(self.motion).sum()) < 1e-6:
+            self.stall_steps += 1
 
         # ziyaret birimi = gereken ziyaretlerden yapilan (tek modda hedef sayisi)
         K, _ = self.visit_rule(next_context)
@@ -418,15 +654,19 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
             pts = np.vstack([pts, [[next_context.ground.position.x, next_context.ground.position.y]]])
         thr = next_context.comm_thr if next_context.comm_thr > 0 else 1.0
         ratio = bottleneck_edge(pairwise_distances(pts))[0] / thr
+        self.ratio_now = float(ratio)
         disconnected = ratio > 1.0
         success = remaining == 0 and not disconnected
 
         limit = self.max_episode_steps or MAX_EPISODE_STEPS
-        r = team_reward(cfg, new_visits, remaining, disconnected, success, steps_left=limit - self.step,
-                        total_visits=K * len(next_context.goals), limit=limit,
-                        timeout=self.step >= limit)
+        if getattr(cfg, "reward_version", 2) == 3:
+            r, sw = self._reward_v3(context, next_context, K, disconnected, success, limit)
+        else:
+            r = team_reward(cfg, new_visits, remaining, disconnected, success, steps_left=limit - self.step,
+                            total_visits=K * len(next_context.goals), limit=limit,
+                            timeout=self.step >= limit)
+            sw = -switch_penalty(cfg, limit)
         self.episode_reward += r
-        sw = -switch_penalty(cfg, limit)
         self.episode_reward[C_SWITCH] += sw * len(self.changed_now)
         for d, cur in self.open.items():
             cur["R"] += cur["disc"] * r
@@ -446,6 +686,7 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
                    uidx.get(u.leader_id, -1) if ro in (SLAVE, RELAY) else -1)
             if self.expected.get(i) is not None and self.expected[i] != key:
                 self.role_since[i] = self.step
+                self.engine_changed.add(i)        # D36: gorevi motor degistirdi -> karar olayi
             self.expected[i] = key
 
         stop = None
@@ -462,9 +703,13 @@ class DroneDQNAlgorithm(SimulationAlgorithm):
             stop = "budget_cut"              # egitim butcesi: terminal degil, bootstrap
             self._close_all(next_context, done=False)
         if stop is not None:
+            if self.training and self.replay is not None:
+                self._flush_all()            # D34: bolum sonu (kesme dahil) n-step kuyruklari
             self.last_episode = {
                 "end": stop, "steps": self.step, "visited": visited, "goals": len(next_context.goals),
                 "reward": self.episode_reward.copy(), "decision_changes": self.decision_changes,
+                "decision_points": self.decision_points, "stall_steps": self.stall_steps,
+                "recoveries": self.rec_count, "r_recover": self.rec_sum,
             }
             last = self.last_episode
             self.reset()

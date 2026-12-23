@@ -1,0 +1,40 @@
+[2026-12-21 22:50:27] Basladi: varyant v6d, 8 kosul, bolum 0/18000, 4 isci, olay True, durma 6.0, risk 1.0@0.9, relay True, ortak True. Uyku engeli etkin.
+[2026-12-21 22:50:38]   DOGRULAMA bolum 0: basari %43.8 (kosullar: 90/90/10/0/60/10/90/0), kopma %28, zaman asimi %29, hareketsiz adim %18
+[2026-12-21 22:52:02]   DOGRULAMA bolum 600: basari %57.5 (kosullar: 100/60/40/0/80/60/100/20), kopma %25, zaman asimi %18, hareketsiz adim %43
+[2026-12-21 22:53:32]   DOGRULAMA bolum 1200: basari %65.0 (kosullar: 90/70/50/20/100/80/100/10), kopma %20, zaman asimi %15, hareketsiz adim %40
+[2026-12-21 22:55:12]   DOGRULAMA bolum 1800: basari %78.8 (kosullar: 100/80/90/30/100/100/80/50), kopma %18, zaman asimi %4, hareketsiz adim %21
+[2026-12-21 22:55:28]   0.08 sa, bolum 1924/18000 (23079 bolum/sa), e 0.233, son 240: basari %68, kopma %30, karar/drone-adim 0.136, hafiza 75061, guncelleme 8924
+[2026-12-21 22:56:38]   DOGRULAMA bolum 2400: basari %83.8 (kosullar: 100/80/100/50/90/100/100/50), kopma %14, zaman asimi %2, hareketsiz adim %17
+[2026-12-21 22:58:07]   DOGRULAMA bolum 3000: basari %85.0 (kosullar: 100/100/100/30/100/100/100/50), kopma %8, zaman asimi %8, hareketsiz adim %23
+[2026-12-21 22:59:38]   DOGRULAMA bolum 3600: basari %90.0 (kosullar: 100/100/80/80/100/100/100/60), kopma %9, zaman asimi %1, hareketsiz adim %19
+[2026-12-21 23:00:29]   0.17 sa, bolum 3956/18000 (23694 bolum/sa), e 0.163, son 240: basari %72, kopma %24, karar/drone-adim 0.130, hafiza 154389, guncelleme 18614
+[2026-12-21 23:01:06]   DOGRULAMA bolum 4200: basari %85.0 (kosullar: 100/90/90/40/100/100/100/60), kopma %12, zaman asimi %2, hareketsiz adim %14
+[2026-12-21 23:02:32]   DOGRULAMA bolum 4800: basari %87.5 (kosullar: 100/100/100/70/90/90/100/50), kopma %12, zaman asimi %0, hareketsiz adim %17
+[2026-12-21 23:03:53]   DOGRULAMA bolum 5400: basari %73.8 (kosullar: 90/100/60/30/100/90/70/50), kopma %25, zaman asimi %1, hareketsiz adim %9
+[2026-12-21 23:05:12]   DOGRULAMA bolum 6000: basari %87.5 (kosullar: 100/90/100/70/100/100/90/50), kopma %9, zaman asimi %4, hareketsiz adim %13
+[2026-12-21 23:05:29]   0.25 sa, bolum 6132/18000 (24485 bolum/sa), e 0.087, son 240: basari %79, kopma %18, karar/drone-adim 0.132, hafiza 233332, guncelleme 28240
+[2026-12-21 23:06:32]   DOGRULAMA bolum 6600: basari %78.8 (kosullar: 100/100/70/50/90/70/90/60), kopma %18, zaman asimi %4, hareketsiz adim %9
+[2026-12-21 23:07:50]   DOGRULAMA bolum 7200: basari %90.0 (kosullar: 100/100/100/70/100/100/100/50), kopma %5, zaman asimi %5, hareketsiz adim %17
+[2026-12-21 23:09:11]   DOGRULAMA bolum 7800: basari %81.2 (kosullar: 100/70/70/50/100/70/90/100), kopma %19, zaman asimi %0, hareketsiz adim %9
+[2026-12-21 23:10:26]   DOGRULAMA bolum 8400: basari %92.5 (kosullar: 100/100/70/80/100/100/90/100), kopma %8, zaman asimi %0, hareketsiz adim %4
+[2026-12-21 23:10:29]   0.33 sa, bolum 8432/18000 (25263 bolum/sa), e 0.050, son 240: basari %84, kopma %15, karar/drone-adim 0.127, hafiza 300000, guncelleme 37967
+[2026-12-21 23:11:42]   DOGRULAMA bolum 9000: basari %87.5 (kosullar: 100/90/100/90/100/70/70/80), kopma %12, zaman asimi %0, hareketsiz adim %10
+[2026-12-21 23:12:51]   DOGRULAMA bolum 9600: basari %87.5 (kosullar: 100/100/100/70/90/90/90/60), kopma %11, zaman asimi %1, hareketsiz adim %11
+[2026-12-21 23:14:01]   DOGRULAMA bolum 10200: basari %86.2 (kosullar: 100/100/70/90/90/100/80/60), kopma %14, zaman asimi %0, hareketsiz adim %4
+[2026-12-21 23:15:06]   DOGRULAMA bolum 10800: basari %86.2 (kosullar: 100/90/80/80/90/90/80/80), kopma %12, zaman asimi %1, hareketsiz adim %5
+[2026-12-21 23:15:29]   0.42 sa, bolum 11012/18000 (26396 bolum/sa), e 0.050, son 240: basari %87, kopma %12, karar/drone-adim 0.126, hafiza 300000, guncelleme 48064
+[2026-12-21 23:16:11]   DOGRULAMA bolum 11400: basari %93.8 (kosullar: 100/90/100/80/90/100/100/90), kopma %5, zaman asimi %1, hareketsiz adim %3
+[2026-12-21 23:17:20]   DOGRULAMA bolum 12000: basari %86.2 (kosullar: 100/80/80/40/100/100/100/90), kopma %14, zaman asimi %0, hareketsiz adim %9
+[2026-12-21 23:18:22]   DOGRULAMA bolum 12600: basari %93.8 (kosullar: 100/100/90/90/100/100/100/70), kopma %5, zaman asimi %1, hareketsiz adim %5
+[2026-12-21 23:19:20]   DOGRULAMA bolum 13200: basari %93.8 (kosullar: 100/100/90/70/100/100/100/90), kopma %6, zaman asimi %0, hareketsiz adim %2
+[2026-12-21 23:20:23]   DOGRULAMA bolum 13800: basari %95.0 (kosullar: 100/100/100/90/100/90/90/90), kopma %4, zaman asimi %1, hareketsiz adim %4
+[2026-12-21 23:20:30]   0.50 sa, bolum 13868/18000 (27700 bolum/sa), e 0.050, son 240: basari %88, kopma %12, karar/drone-adim 0.115, hafiza 300000, guncelleme 58125
+[2026-12-21 23:21:26]   DOGRULAMA bolum 14400: basari %88.8 (kosullar: 100/80/90/60/100/100/100/80), kopma %11, zaman asimi %0, hareketsiz adim %3
+[2026-12-21 23:22:28]   DOGRULAMA bolum 15000: basari %88.8 (kosullar: 100/90/100/60/100/100/90/70), kopma %10, zaman asimi %1, hareketsiz adim %6
+[2026-12-21 23:23:36]   DOGRULAMA bolum 15600: basari %86.2 (kosullar: 100/80/100/70/80/90/100/70), kopma %12, zaman asimi %1, hareketsiz adim %6
+[2026-12-21 23:25:10]   DOGRULAMA bolum 16200: basari %95.0 (kosullar: 100/90/100/90/100/100/100/80), kopma %5, zaman asimi %0, hareketsiz adim %3
+[2026-12-21 23:25:30]   0.58 sa, bolum 16344/18000 (27985 bolum/sa), e 0.050, son 240: basari %87, kopma %12, karar/drone-adim 0.115, hafiza 300000, guncelleme 66458
+[2026-12-21 23:26:33]   DOGRULAMA bolum 16800: basari %90.0 (kosullar: 100/90/90/90/100/90/90/70), kopma %9, zaman asimi %1, hareketsiz adim %7
+[2026-12-21 23:28:08]   DOGRULAMA bolum 17400: basari %93.8 (kosullar: 100/100/90/80/100/90/100/90), kopma %5, zaman asimi %1, hareketsiz adim %4
+[2026-12-21 23:29:55]   DOGRULAMA bolum 18000: basari %91.2 (kosullar: 100/90/100/70/100/100/90/80), kopma %8, zaman asimi %1, hareketsiz adim %5
+[2026-12-21 23:29:55] Bitti.

@@ -56,7 +56,7 @@ UAV_MIN_SEP = 8.0
 DRAWS_PER_UAV = 64
 DRAWS_PER_GOAL = 64
 GROUND_REACH = 0.8        # experiments.conditions.GROUND_REACH ile ayni (testte denetlenir)
-SPLITS = ("train", "bench")
+SPLITS = ("train", "bench", "val")   # val: dogrulama (D40); model secimi bench ile yapilmaz
 
 WALL_CONFIG = WallConfig(
     enabled=True, count_min=2, count_max=4, length_min=80.0, length_max=250.0,
@@ -100,6 +100,9 @@ class WorldSpec:
     uav_draws: Tuple[Tuple[Tuple[float, float, float], ...], ...]
     # ground modunda hedef i icin cekilisler: (u in [0.01,1), aci); r = R*sqrt(u)
     goal_draws: Tuple[Tuple[Tuple[float, float], ...], ...] = ()
+    # D44: mesafe mufredati. Ground'lu hedef menzili bu carpanla kuculur (yalnizca EGITIMDE,
+    # with_reach_scale ile); 1.0 = D19'daki tam menzil. Dogrulama ve bench her zaman 1.0.
+    reach_scale: float = 1.0
     _layouts: Dict = field(default_factory=dict, compare=False, repr=False)
 
     # ------------------------------------------------------------------ #
@@ -170,7 +173,11 @@ class WorldSpec:
         return _hash({"w": self.fingerprint, "g": self.goal_layout(uavs, thr, ground)})
 
     def ground_reach(self, uavs: int, thr: float) -> float:
-        return GROUND_REACH * float(uavs) * float(thr)
+        return GROUND_REACH * float(uavs) * float(thr) * float(self.reach_scale)
+
+    def with_reach_scale(self, scale: float) -> "WorldSpec":
+        from dataclasses import replace
+        return replace(self, reach_scale=float(scale), _layouts={})
 
     def goal_layout(self, uavs: int, thr: float, ground: bool) -> Tuple[Point, ...]:
         """Kosulun MAX_GOALS hedefi. Ground yoksa temel hedefler; varsa D19."""
