@@ -391,7 +391,7 @@ class MainWindow(tk.Tk):
         tk.Button(self.groupBox9, text="Dünyayı Yükle", command=self.load_world).place(x=870, y=2, width=104, height=32)
         tk.Label(self.groupBox9, text="Koşu").place(x=980, y=8)
         self.run_name_entry = tk.Entry(self.groupBox9)
-        self.run_name_entry.place(x=1014, y=6, width=70)
+        self.run_name_entry.place(x=1014, y=6, width=70)   # uzun yol yazilabilir, kutu kayar
         self.run_name_entry.insert(0, "ana_s0")
         tk.Button(self.groupBox9, text="Modeli İzle", command=self.watch_model).place(x=1090, y=2, width=94, height=32)
         self.train_status = tk.Label(self.groupBox9, text="Eğitim: durdu", anchor="w", fg="#555")
@@ -494,9 +494,14 @@ class MainWindow(tk.Tk):
 
     def watch_model(self) -> None:
         """Kosunun son global modelini (egitimdeki ag) secili dunyada epsilon=0 ile oynatir."""
-        path = os.path.join(PROJECT_ROOT, "runs", self.run_name_entry.get().strip(), "global", "latest.pt")
-        if not os.path.exists(path):
-            messagebox.showerror("Model", f"Model bulunamadı:\n{path}")
+        # Kosu adi ("ana_s0", "ground5_devam") ya da kosu icinden dosya ("ana_v6g_bilgi/model/val_0120024.pt").
+        name = self.run_name_entry.get().strip()
+        base = os.path.join(PROJECT_ROOT, "runs", name)
+        tried = [base] if name.endswith(".pt") else [os.path.join(base, "global", "latest.pt"),
+                                                     os.path.join(base, "model", "latest.pt")]
+        path = next((t for t in tried if os.path.isfile(t)), None)
+        if path is None:
+            messagebox.showerror("Model", "Model bulunamadı:\n" + "\n".join(tried))
             return
         try:
             learner, extra = load_checkpoint(path, with_optimizer=False)
@@ -510,7 +515,7 @@ class MainWindow(tk.Tk):
         self.sync_algorithm_combo()
         self.simulation_engine.start_simulation()
         self.StartButton.config(text="Stop")
-        self.train_status.config(text=f"İzleniyor: iterasyon {extra.get('iteration', '?')}")
+        self.train_status.config(text=f"İzleniyor: {extra.get('iteration', extra.get('episode', extra.get('round', '?')))}")
 
 
     def draw_slow_zones(self) -> None:

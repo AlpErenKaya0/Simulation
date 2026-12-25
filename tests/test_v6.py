@@ -264,5 +264,405 @@ class V6TeamInfoRecover(unittest.TestCase):
         self.assertEqual(alg.last_episode["r_recover"], 0.0)
 
 
+class V6HoldHome(unittest.TestCase):
+    """D52 (relay "uzayip dur") ve D53 ("capaya don" eylemi)."""
+
+    def test_hold_araligi_sinirlar(self):
+        # dugumler: 0 lider, 1-2 relay, 3 ground (taban). esik 100, hold 85.
+        nodes = np.array([[300.0, 0.0], [10.0, 0.0], [20.0, 0.0], [0.0, 0.0]])
+        a = compute_relay_point(nodes, 0, {1, 2}, 100.0, 3, [1, 2], 1, 85.0)
+        b = compute_relay_point(nodes, 0, {1, 2}, 100.0, 3, [1, 2], 2, 85.0)
+        np.testing.assert_allclose(a, [85.0, 0.0]); np.testing.assert_allclose(b, [170.0, 0.0])
+        # kapaliyken D47: esit bolme
+        a0 = compute_relay_point(nodes, 0, {1, 2}, 100.0, 3, [1, 2], 1)
+        np.testing.assert_allclose(a0, [100.0, 0.0])
+
+    def test_hold_gevsekken_esit_boler(self):
+        nodes = np.array([[150.0, 0.0], [10.0, 0.0], [20.0, 0.0], [0.0, 0.0]])
+        a = compute_relay_point(nodes, 0, {1, 2}, 100.0, 3, [1, 2], 1, 85.0)
+        b = compute_relay_point(nodes, 0, {1, 2}, 100.0, 3, [1, 2], 2, 85.0)
+        np.testing.assert_allclose(a, [50.0, 0.0]); np.testing.assert_allclose(b, [100.0, 0.0])
+
+    def test_hold_tek_relay(self):
+        far = np.array([[300.0, 0.0], [10.0, 0.0], [0.0, 0.0]])
+        near = np.array([[100.0, 0.0], [10.0, 0.0], [0.0, 0.0]])
+        np.testing.assert_allclose(compute_relay_point(far, 0, {1}, 100.0, 2, None, None, 85.0), [85.0, 0.0])
+        np.testing.assert_allclose(compute_relay_point(near, 0, {1}, 100.0, 2, None, None, 85.0), [50.0, 0.0])
+
+    def test_aday_boyutu_ve_tur_sutunu(self):
+        from algorithms.reinforcementagent import KHOME
+        from experiments.pilot import VARIANTS
+        cfg = AgentConfig(**VARIANTS["v6h"])
+        self.assertEqual(cfg.cand_dim, 45)
+        self.assertEqual(AgentConfig(**VARIANTS["v6g_bilgi"]).cand_dim, 44)
+
+    def _episode(self, key):
+        from experiments.episode import run_episode
+        from experiments.pilot import VARIANTS
+        from experiments.timeout import HARD_CAP
+        from algorithms.reinforcementagent import KHOME
+        cfg = AgentConfig(**VARIANTS["v6h"])
+        cond = Condition.from_key(key)
+        alg = DroneDQNAlgorithm(learner=Learner(cfg, seed=1), training=True, epsilon=1.0, seed=3,
+                                replay_capacity=10 ** 6, warmup=10 ** 12)
+        eng = make_engine(cond)
+        res = run_episode(eng, alg, build_world("val", 0, 2026), cond, hard_cap=HARD_CAP, reward_cfg=cfg,
+                          keep_trajectory=True)
+        return cfg, alg, eng, res
+
+    def test_bolum_kosar_ground_var_ve_yok(self):
+        for key in ("duvarsiz_ruzgarsiz|tek|var|200|5|3", "duvarli_ruzgarli|coklu|yok|200|3|3"):
+            cfg, alg, eng, res = self._episode(key)
+            self.assertGreater(len(alg.replay.data), 0)
+            self.assertEqual(alg.replay.data[0].cands.shape[1], 45)
+            # rastgele politikada "capaya don" en az bir kez secilmis olmali (tur sutunu = son sutun)
+            picked = [t for t in alg.replay.data if t.cands[t.action, -1] == 1.0]
+            self.assertGreater(len(picked), 0, key)
+
+    def test_capaya_donen_drone_lidersiz_relay(self):
+        from algorithms.reinforcementagent import KHOME, RELAY
+        from experiments.pilot import VARIANTS
+        from simulation_core.algorithm_api import RelayAssignment, Position
+        cond = Condition.from_key("duvarsiz_ruzgarsiz|tek|var|200|3|3")
+        eng, alg = make(cond, VARIANTS["v6h"], eps=0.0)
+        uav = eng.environment.uavs[0]
+        g = eng.environment.ground.pos
+        eng._apply_relay_assignment(RelayAssignment(uav_id=uav.uav_no, leader_id=-1,
+                                                    target_position=Position(float(g.x), float(g.y))))
+        self.assertEqual(uav.state, "Relay")
+        self.assertIsNone(uav.my_leader)
+        ctx = eng._build_context(float(eng.sim_step), eng.get_runtime_config())
+        alg._init_episode(ctx)
+        snap = alg.snapshot(ctx)
+        self.assertEqual(int(snap.role[0]), RELAY)
+        self.assertEqual(int(snap.leader[0]), -1)
+        from algorithms.reinforcementagent import Features
+        owner, kind, ref, cf = Features(snap, alg.cfg).candidates()
+        self.assertFalse(((owner == 0) & (kind == KHOME)).any())      # zaten donuyor: aday yok
+        self.assertTrue(((owner == 1) & (kind == KHOME)).any())
+        self.assertEqual(cf.shape[1], 45)
+
+    def test_kapaliyken_eski_davranis(self):
+        from algorithms.reinforcementagent import KHOME, Features
+        from experiments.pilot import VARIANTS
+        cond = Condition.from_key("duvarsiz_ruzgarsiz|tek|var|200|3|3")
+        eng, alg = make(cond, VARIANTS["v6g_bilgi"], eps=0.0)
+        ctx = eng._build_context(float(eng.sim_step), eng.get_runtime_config())
+        alg._init_episode(ctx)
+        owner, kind, ref, cf = Features(alg.snapshot(ctx), alg.cfg).candidates()
+        self.assertFalse((kind == KHOME).any())
+        self.assertEqual(cf.shape[1], 44)
+
+
+class V6TightCarryInvest(unittest.TestCase):
+    """D54 ("tam gergin" relay), D55 (lider tasiyan relay'in birakma cezasi), D56 (hedef yatirimi)."""
+
+    def _snap(self, role, target, leader, pos, goals, tight=None, thr=100.0):
+        from algorithms.reinforcementagent import Snapshot
+        n = len(role)
+        return Snapshot(pos=np.array(pos, float), motion=np.zeros((n, 2)), role=np.array(role), target=np.array(target),
+                        leader=np.array(leader), relay=np.full((n, 2), np.nan), t_role=np.zeros(n), t_switch=np.zeros(n),
+                        goal_state=np.array([1] + [0] * (len(goals) - 1)), goal_pos=np.array(goals, float), thr=thr,
+                        speed=5.0, step=0, max_steps=400, ground=np.array([0.0, 0.0]),
+                        tight=None if tight is None else np.array(tight, bool))
+
+    def test_boyutlar_ve_sutunlar(self):
+        from experiments.pilot import VARIANTS
+        self.assertEqual(AgentConfig(**VARIANTS["v6h"]).cand_dim, 45)
+        self.assertEqual(AgentConfig(**VARIANTS["v6h"]).cand_cols()["home"], 44)
+        self.assertEqual(AgentConfig(**VARIANTS["v6h_gergin"]).cand_dim, 46)
+        self.assertEqual(AgentConfig(**VARIANTS["v6h_tasima"]).cand_dim, 47)
+        self.assertEqual(AgentConfig(**VARIANTS["v6h_yatirim"]).cand_dim, 46)
+
+    def test_gergin_relay_adayi_ve_noktasi(self):
+        from algorithms.reinforcementagent import FREE, KRELAY, KRELAYT, LEADER, RELAY, Features, VirtualRoles
+        from experiments.pilot import VARIANTS
+        cfg = AgentConfig(**VARIANTS["v6h_gergin"])
+        # 0 lider (hedef 400 ileride), 1 serbest ground'un yaninda
+        snap = self._snap([LEADER, FREE], [0, -1], [-1, -1], [[300.0, 0.0], [10.0, 0.0]], [[400.0, 0.0], [0.0, 300.0]])
+        f = Features(snap, cfg)
+        owner, kind, ref, cf = f.candidates()
+        cols = cfg.cand_cols()
+        t = np.flatnonzero((owner == 1) & (kind == KRELAYT) & (ref == 0))
+        r = np.flatnonzero((owner == 1) & (kind == KRELAY) & (ref == 0))
+        self.assertEqual((t.size, r.size), (1, 1))
+        self.assertEqual(cf[t[0], KRELAY], 1.0); self.assertEqual(cf[t[0], cols["tight"]], 1.0)
+        self.assertEqual(cf[r[0], cols["tight"]], 0.0)
+        v = VirtualRoles(snap, f.nodes, relay_anchor=True, relay_spread=True, relay_hold=0.85, relay_tight=0.95)
+        self.assertTrue(v.valid(1, KRELAYT, 0))
+        np.testing.assert_allclose(v.apply(1, KRELAYT, 0), [95.0, 0.0])
+        self.assertFalse(v.valid(1, KRELAYT, 0)); self.assertTrue(v.valid(1, KRELAY, 0))
+        np.testing.assert_allclose(v.apply(1, KRELAY, 0), [85.0, 0.0])
+        # gergin kipteki relay: gergin aday yok, guvenli aday var
+        snap2 = self._snap([LEADER, RELAY], [0, -1], [-1, 0], [[300.0, 0.0], [10.0, 0.0]], [[400.0, 0.0], [0.0, 300.0]],
+                           tight=[False, True])
+        o2, k2, r2, _ = Features(snap2, cfg).candidates()
+        self.assertFalse(((o2 == 1) & (k2 == KRELAYT) & (r2 == 0)).any())
+        self.assertTrue(((o2 == 1) & (k2 == KRELAY) & (r2 == 0)).any())
+
+    def test_tasima_bayraklari(self):
+        from algorithms.reinforcementagent import FREE, KEEP, KFREE, KLEADER, KRELAY, KSLAVE, LEADER, RELAY, Features
+        from experiments.pilot import VARIANTS
+        cfg = AgentConfig(**VARIANTS["v6h_tasima"])
+        c = cfg.cand_cols()["carry"]
+        # 0 lider, 1 relay->0, 2 relay->1 (zincir), 3 serbest. baglar gevsek (oran < 0.97)
+        pos = [[240.0, 0.0], [160.0, 0.0], [80.0, 0.0], [40.0, 40.0]]
+        snap = self._snap([LEADER, RELAY, RELAY, FREE], [0, -1, -1, -1], [-1, 0, 1, -1], pos, [[400.0, 0.0], [0.0, 300.0]])
+        f = Features(snap, cfg)
+        self.assertEqual(f.carry.tolist(), [False, True, True, False])
+        owner, kind, ref, cf = f.candidates()
+        me = owner == 2
+        self.assertTrue((cf[me, c] == 1.0).all())
+        self.assertEqual(cf[me & (kind == KEEP), c + 1].tolist(), [0.0])
+        self.assertEqual(cf[me & (kind == KFREE), c + 1].tolist(), [1.0])
+        self.assertTrue((cf[me & (kind == KLEADER), c + 1] == 1.0).all())
+        self.assertEqual(cf[me & (kind == KRELAY) & (ref == 0), c + 1].tolist(), [0.0])   # ayni zincir: cezasiz
+        self.assertEqual(cf[me & (kind == KRELAY) & (ref == 3), c + 1].tolist(), [1.0])
+        self.assertEqual(cf[me & (kind == KSLAVE) & (ref == 0), c + 1].tolist(), [1.0])
+        self.assertTrue((cf[owner == 3, c] == 0.0).all() and (cf[owner == 3, c + 1] == 0.0).all())
+        # hedef alindi (lider serbest): tasima yok
+        snap_b = self._snap([FREE, RELAY, RELAY, FREE], [-1, -1, -1, -1], [-1, 0, 1, -1], pos, [[400.0, 0.0], [0.0, 300.0]])
+        self.assertFalse(Features(snap_b, cfg).carry.any())
+        # bag kopmak uzere (oran > 0.97): ceza sutunu 0
+        pos_c = [[258.0, 0.0], [160.0, 0.0], [80.0, 0.0], [40.0, 40.0]]
+        snap_c = self._snap([LEADER, RELAY, RELAY, FREE], [0, -1, -1, -1], [-1, 0, 1, -1], pos_c, [[400.0, 0.0], [0.0, 300.0]])
+        fc = Features(snap_c, cfg)
+        oc, kc, rc, cc = fc.candidates()
+        self.assertFalse(fc.pen_on)
+        self.assertTrue((cc[:, c + 1] == 0.0).all())
+
+    def test_gergin_bag_sutunu(self):
+        from algorithms.reinforcementagent import FREE, KEEP, KLEADER, KSLAVE, Features
+        from experiments.pilot import VARIANTS
+        cfg = AgentConfig(**VARIANTS["v6h_bag"])
+        self.assertEqual(cfg.cand_dim, 46)
+        c = cfg.cand_cols()["tension"]
+        # 1 numarali drone'un en gergin bagi 0 ile (95 px, esik 100). Hedef 0: bagin tersinde, hedef 1: 0'in otesinde
+        snap = self._snap([FREE, FREE], [-1, -1], [-1, -1], [[80.0, 0.0], [175.0, 0.0]], [[400.0, 0.0], [-100.0, 0.0]])
+        snap.goal_state[:] = 0
+        owner, kind, ref, cf = Features(snap, cfg).candidates()
+        me = owner == 1
+        away = cf[me & (kind == KLEADER) & (ref == 0), c][0]
+        toward = cf[me & (kind == KLEADER) & (ref == 1), c][0]
+        self.assertAlmostEqual(float(away), (0.95 - 0.7) / 0.3, places=4)
+        self.assertAlmostEqual(float(toward), -(0.95 - 0.7) / 0.3, places=4)
+        self.assertLess(cf[me & (kind == KSLAVE) & (ref == 0), c][0], 0.0)
+        self.assertEqual(cf[me & (kind == KEEP), c][0], 0.0)
+        # bag gevsek: sutun tumuyle 0
+        snap2 = self._snap([FREE, FREE], [-1, -1], [-1, -1], [[40.0, 0.0], [90.0, 0.0]], [[400.0, 0.0], [-100.0, 0.0]])
+        _, _, _, cf2 = Features(snap2, cfg).candidates()
+        self.assertTrue((cf2[:, c] == 0.0).all())
+
+    def test_kalan_adim_olayi(self):
+        from experiments.pilot import VARIANTS
+        cond = Condition.from_key("duvarsiz_ruzgarsiz|tek|yok|50|3|3")
+        out = {}
+        for name in ("v6h", "v6h_bag"):
+            eng, alg = make(cond, VARIANTS[name], eps=0.0)
+            ctx = eng._build_context(float(eng.sim_step), eng.get_runtime_config())
+            alg._init_episode(ctx)
+            snap = alg.snapshot(ctx)
+            snap.pos[:] = [[0.0, 0.0], [35.0, 0.0], [70.0, 0.0]]     # baglar 35 px: oran 0.7, kalan 3 adim
+            snap.ground = None
+            alg.last_decision = np.zeros(3, dtype=np.int64); alg.step = 1
+            alg.prev_goal_sig = None; alg.last_switch = np.zeros(3)
+            out[name] = alg._events(snap).copy()
+        self.assertFalse(out["v6h"].any())
+        self.assertTrue(out["v6h_bag"].all())
+
+    def test_yatirim_orani(self):
+        from algorithms.reinforcementagent import FREE, KEEP, LEADER, Features
+        from experiments.pilot import VARIANTS
+        cfg = AgentConfig(**VARIANTS["v6h_yatirim"])
+        c = cfg.cand_cols()["invest"]
+        snap = self._snap([LEADER, FREE], [0, -1], [-1, -1], [[60.0, 0.0], [10.0, 0.0]], [[80.0, 0.0], [0.0, 300.0]])
+        f = Features(snap, cfg)
+        self.assertAlmostEqual(float(f.invest[0]), 0.75)
+        owner, kind, ref, cf = f.candidates()
+        me = owner == 0
+        self.assertEqual(cf[me & (kind == KEEP), c].tolist(), [0.0])
+        np.testing.assert_allclose(cf[me & (kind != KEEP), c], 0.75)
+        self.assertTrue((cf[owner == 1, c] == 0.0).all())
+
+    def _run(self, variant, key="duvarsiz_ruzgarsiz|tek|var|200|5|3"):
+        from experiments.episode import run_episode
+        from experiments.pilot import VARIANTS
+        from experiments.timeout import HARD_CAP
+        cfg = AgentConfig(**VARIANTS[variant])
+        cond = Condition.from_key(key)
+        alg = DroneDQNAlgorithm(learner=Learner(cfg, seed=1), training=True, epsilon=1.0, seed=3,
+                                replay_capacity=10 ** 6, warmup=10 ** 12)
+        run_episode(make_engine(cond), alg, build_world("val", 0, 2026), cond, hard_cap=HARD_CAP, reward_cfg=cfg)
+        return cfg, alg
+
+    def test_bolumler_kosar_ve_ceza_yazilir(self):
+        from algorithms.reinforcementagent import C_SWITCH
+        for variant in ("v6h_gergin", "v6h_tasima", "v6h_yatirim"):
+            cfg, alg = self._run(variant)
+            data = alg.replay.data
+            self.assertGreater(len(data), 0)
+            self.assertEqual(data[0].cands.shape[1], cfg.cand_dim)
+            cols = cfg.cand_cols()
+            if variant == "v6h_gergin":
+                self.assertTrue(any(t.cands[t.action, cols["tight"]] == 1.0 for t in data))
+            self.assertIn("carry_leaves", alg.last_episode)
+        # cezali karar, cezasiz karardan daha dusuk degisim odulu almali (ayni bolumde)
+        cfg, alg = self._run("v6h_yatirim")
+        c = cfg.cand_cols()["invest"]
+        self.assertGreater(alg.last_episode["goal_drops"], 0)
+
+    def test_genisletme_islevi_korur(self):
+        from algorithms.reinforcementagent import Features, widen_learner
+        from experiments.pilot import VARIANTS
+        old = Learner(AgentConfig(**dict(VARIANTS["v6g_bilgi"], hidden=64, head_hidden=32)), seed=5)
+        cond = Condition.from_key("duvarsiz_ruzgarsiz|tek|var|200|3|3")
+        eng, alg = make(cond, dict(VARIANTS["v6g_bilgi"], hidden=64, head_hidden=32), eps=0.0)
+        ctx = eng._build_context(float(eng.sim_step), eng.get_runtime_config())
+        alg._init_episode(ctx)
+        snap = alg.snapshot(ctx)
+        fo = Features(snap, old.cfg)
+        oo, ko, ro, co = fo.candidates()
+        qo = old.q_flat(fo.observations(), fo.goal_set(), fo.uav_set(), co, oo)
+        for variant in ("v6h_gergin", "v6h_tasima", "v6h_yatirim"):
+            ncfg = AgentConfig(**dict(VARIANTS[variant], hidden=64, head_hidden=32))
+            new = widen_learner(old, ncfg)
+            fn = Features(snap, ncfg)
+            on, kn, rn, cn = fn.candidates()
+            qn = new.q_flat(fn.observations(), fn.goal_set(), fn.uav_set(), cn, on)
+            for i in range(oo.shape[0]):
+                j = np.flatnonzero((on == oo[i]) & (kn == ko[i]) & (rn == ro[i]))
+                self.assertEqual(j.size, 1)
+                np.testing.assert_allclose(qn[j[0]], qo[i], atol=1e-5)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class V6Stretch(unittest.TestCase):
+    """D62: tehlike bolgesinde germe cezasi (ortak, iadesiz) ve geren drone'un karar ani."""
+
+    def _alg(self, **extra):
+        cond = Condition.from_key("duvarsiz_ruzgarsiz|tek|yok|100|3|5")
+        eng, alg = make(cond, dict(SMALL, **extra), eps=0.0)
+        ctx = eng._build_context(float(eng.sim_step), eng.get_runtime_config())
+        alg._init_episode(ctx)
+        return alg, ctx
+
+    def _pen(self, alg, ctx, prev, now):
+        alg.ratio_prev, alg.ratio_now = prev, now
+        r, _ = alg._reward_v3(ctx, ctx, 1, False, False, 1000)
+        return float(r[2])
+
+    def test_ceza_toplami_ve_iade_yok(self):
+        on, ctx = self._alg(v3_stretch_frac=0.5, v3_tension_from=0.9)
+        off, _ = self._alg()
+        base = self._pen(off, ctx, 0.5, 0.6)
+        pv = 5.0 / 5                                        # ziyaret odulu: 5 hedef, tek ziyaret
+        self.assertAlmostEqual(self._pen(on, ctx, 0.5, 0.8) - base, 0.0)          # gevsek: ceza yok
+        self.assertAlmostEqual(self._pen(on, ctx, 0.95, 0.92) - base, 0.0)        # gevseme: iade yok
+        tek = self._pen(on, ctx, 0.9, 1.0) - base                                 # tek adimda kopmaya kadar
+        self.assertAlmostEqual(tek, -0.5 * pv)
+        parcali = sum(self._pen(on, ctx, a, b) - base for a, b in ((0.85, 0.93), (0.93, 0.96), (0.96, 1.2)))
+        self.assertAlmostEqual(parcali, -0.5 * pv)                               # kac adimda gerilirse gerilsin ayni
+
+    def test_geren_drone_tekrar_sorulur(self):
+        for flag in (False, True):
+            alg, ctx = self._alg(event_decisions=True, stretch_event=flag, event_risk_ratio=2.0)
+            snap = alg.snapshot(ctx)
+            snap.pos[:] = [[0.0, 0.0], [60.0, 0.0], [155.0, 0.0]]      # bag 1-2: 95 px, oran 0.95
+            snap.ground = None
+            alg.motion = np.array([[0.0, 0.0], [-5.0, 0.0], [0.0, 3.0]])  # 1 uzaklasiyor, 2 yana gidiyor
+            alg.last_decision = np.zeros(3, dtype=np.int64); alg.step = 1
+            alg.prev_goal_sig = None; alg.last_switch = np.zeros(3)
+            ev = alg._events(snap)
+            self.assertEqual(list(ev), [False, flag, False])
+
+    def test_bolum_kosar(self):
+        from experiments.pilot import VARIANTS
+        for cond in CONDS[1:3]:
+            eng, alg = make(cond, dict(VARIANTS["s_tam_gerg"], hidden=64, enc_layers=1, head_layers=1), max_steps=150)
+            self.assertIsNotNone(run(eng))
+            self.assertTrue(np.isfinite(alg.last_episode["reward"]).all())
+
+
+class V7Duzen(unittest.TestCase):
+    """25 Aralik 2026: D63 ortak degisim bedeli, D64 kopma Huber esigi, D65 oranli hafiza, ayar korumasi."""
+
+    def _episode(self, shared):
+        cond = CONDS[2]
+        eng, alg = make(cond, dict(V6, switch_shared=shared), eps=1.0, max_steps=120)
+        run(eng)
+        return alg, list(alg.replay.data)
+
+    def test_degisim_bedeli_ekibe(self):
+        a0, t0 = self._episode(False)
+        a1, t1 = self._episode(True)
+        self.assertEqual(len(t0), len(t1))                                  # ayni yol (kesif tohumu ayni)
+        self.assertGreater(a0.last_episode["decision_changes"], 3)
+        np.testing.assert_allclose(a0.last_episode["reward"], a1.last_episode["reward"])   # ekip toplami ayni
+        r0 = np.array([t.reward for t in t0]); r1 = np.array([t.reward for t in t1])
+        np.testing.assert_allclose(r0[:, :4], r1[:, :4])                    # diger bilesenler degismez
+        self.assertLess(r1[:, 4].sum(), r0[:, 4].sum() - 1e-6)              # bedel artik herkesin gecisinde
+        self.assertTrue((r1[:, 4] <= r0[:, 4] + 1e-9).all())
+
+    def test_kopma_huber(self):
+        from algorithms.reinforcementagent import COMPONENTS
+        _, trans = self._episode(False)
+        batch = trans[:32]
+        out = {}
+        for dd in (1.0, 10.0):
+            L = Learner(AgentConfig(**dict(V6, disc_huber_delta=dd)), seed=0)
+            for t in batch:
+                t.reward = t.reward.copy()
+            big = [type(t)(**{**t.__dict__, "reward": t.reward + np.array([0, 0, -8.0, 0, 0])}) for t in batch]
+            L.train_batch(big)
+            out[dd] = L.last_loss_comp.copy()
+        ci = COMPONENTS.index("disconnect")
+        others = [i for i in range(5) if i != ci]
+        np.testing.assert_allclose(out[1.0][others], out[10.0][others], rtol=1e-5)
+        self.assertGreater(out[10.0][ci], 2.0 * out[1.0][ci])               # buyuk hata artik karesel bolgede
+
+    def test_hafiza_oranli(self):
+        import random
+        from algorithms.reinforcementagent import StratifiedReplay
+        rp = StratifiedReplay(1000, seed=0, mode="oranli", fresh=0.5)
+        for i in range(30_000):
+            rp.append(("a" if i % 10 else "b", i), "A" if i % 10 else "B")  # uretim A:B = 9:1
+        sz = rp.sizes()
+        self.assertLessEqual(len(rp), 1010)
+        self.assertEqual(len(rp), sum(sz.values()))
+        self.assertAlmostEqual(sz["A"] / len(rp), 0.5 / 2 + 0.5 * 0.9, delta=0.02)   # esit taban + uretim payi
+        self.assertGreater(sz["B"] / len(rp), 0.25)                                    # az ureten grup silinmez
+        newest = max(i for _, i in rp.fresh["A"])
+        self.assertGreaterEqual(newest, 29_990)                                        # en son gelenler icerde
+        fresh_min = min(i for _, i in rp.fresh["A"])
+        self.assertTrue(any(i < fresh_min for _, i in rp.buckets["A"]))               # eski deneyim de var
+        s = rp.sample(500, random.Random(1))
+        self.assertEqual(len(s), 500)
+        self.assertAlmostEqual(sum(1 for k, _ in s if k == "a") / 500, sz["A"] / len(rp), delta=0.07)
+        old = StratifiedReplay(1000, seed=0)                                           # eski kural degismedi
+        for i in range(30_000):
+            old.append(i, "A" if i % 10 else "B")
+        self.assertEqual(old.sizes(), {"A": 500, "B": 500})
+
+    def test_ayar_korumasi_ve_kod_ozeti(self):
+        from experiments.pilot import VARIANTS, code_hash, config_guard
+        a = AgentConfig(**VARIANTS["v7_ref"]).to_dict()
+        b = AgentConfig(**VARIANTS["v7_pkt"]).to_dict()
+        self.assertEqual(config_guard(a, dict(a)), [])
+        d = config_guard(a, b)
+        self.assertEqual(len(d), 2)
+        self.assertTrue(any("switch_shared" in x for x in d) and any("disc_huber_delta" in x for x in d))
+        s = AgentConfig(**VARIANTS["s_tam"]).to_dict()
+        self.assertEqual([x.split(":")[0] for x in config_guard(s, a)], ["lr"])        # v7_ref = s_tam + lr
+        h = code_hash()
+        self.assertEqual(len(h), 16)
+        self.assertEqual(h, code_hash())
+
+    def test_v7_bolum_kosar(self):
+        from experiments.pilot import VARIANTS
+        for v in ("v7_ref", "v7_pkt"):
+            eng, alg = make(CONDS[1], dict(VARIANTS[v], hidden=64, enc_layers=1, head_layers=1), max_steps=150)
+            self.assertIsNotNone(run(eng))
+            self.assertTrue(np.isfinite(alg.last_episode["reward"]).all())

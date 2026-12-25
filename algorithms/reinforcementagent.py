@@ -23,6 +23,7 @@ global ogrenici diske yazilmis ham durumlardan ozellikleri yeniden hesaplar.
 from __future__ import annotations
 
 import bisect
+import collections
 import copy
 import itertools
 import math
@@ -46,10 +47,12 @@ ROLES = ("Free", "Leader", "Slave", "Relay")
 ROLE_INDEX = {r: i for i, r in enumerate(ROLES)}
 FREE, LEADER, SLAVE, RELAY = range(4)
 
-KINDS = ("keep", "free", "leader", "slave", "relay")
+KINDS = ("keep", "free", "leader", "slave", "relay", "home", "relay_tight")
 KEEP, KFREE, KLEADER, KSLAVE, KRELAY = range(5)
+KHOME = 5                  # D53: capaya (ground, yoksa ag merkezi) don
 # engine._apply_plan isleme sirasi: free_uav_ids -> goal -> relay -> slave
-APPLY_STAGE = {KFREE: 0, KLEADER: 1, KRELAY: 2, KSLAVE: 3}
+KRELAYT = 6                # D54: "tam gergin" relay (relay_tight x esik araligi)
+APPLY_STAGE = {KFREE: 0, KLEADER: 1, KRELAY: 2, KSLAVE: 3, KHOME: 2, KRELAYT: 2}
 
 COMPONENTS = ("visit", "success", "disconnect", "step", "switch")
 N_COMP = len(COMPONENTS)
@@ -183,6 +186,56 @@ class AgentConfig:
     # (>= 5/V + basari 3 + zaman asimi 1) kucuk tutulur: odulu "sagmak" bitirmekten kazancli olamaz.
     v3_recover_total: float = 0.0
     v3_recover_from: float = 0.9
+    # D52 (24 Aralik 2026, kullanici onerisi): "uzayip dur". Relay, taban dugume olan bagini
+    # relay_hold x esik'ten fazla germez: ayni liderin relay'leri tabandan itibaren en cok bu aralikla
+    # dizilir (zincir gevsekse D47'deki esit bolme aynen gecerli). Lider menzil disina cikarsa zincir
+    # yerinde kalir, yalnizca liderin bagi gerilir. 0 = kapali (D47 davranisi).
+    relay_hold: float = 0.0
+    # D53 (24 Aralik 2026, kullanici onerisi): "capaya don" eylemi. Drone ground'a (yoksa o anki ag
+    # merkezine) gider ve orada kalir; odulu ya da cezasi yok. Motor tarafinda lidersiz Relay.
+    home_action: bool = False
+    # D54 (24 Aralik 2026, kullanici): ikinci relay secenegi "tam gergin". Ayni relay kurali, aralik
+    # relay_tight x esik (0.95). relay_hold'lu "guvenli" relay yaninda ayri aday; hangisini ne zaman
+    # sececegini ag ogrenir. 0 = kapali. Aday vektoru +1 sutun.
+    relay_tight: float = 0.0
+    # D55 (24 Aralik 2026, kullanici): lider tasiyan relay zinciri birakirsa ceza = v3_carry_frac x
+    # (ziyaret odulu), yalnizca birakan drone'a (degisim bileseni). "Tasiyor" = Relay ve takip zincirinin
+    # ucu hedefi olan bir Lider. "Birakmak" = ayni liderin zincirinde relay kalmayan her karar. Hedef
+    # alininca lider serbest kalir -> tasima biter, ceza yok. Ag gerginligi carry_free_ratio'yu
+    # gectiyse (kopmak uzere) ceza yok: geri cekilmek fren olabilir (kilit teshisi). Aday +2 sutun:
+    # "tasiyorum", "bu aday cezali birakma". 0 = kapali.
+    v3_carry_frac: float = 0.0
+    carry_free_ratio: float = 0.97
+    # D56 (24 Aralik 2026, kullanici): hedefinden donen liderin cezasi kat ettigi yolla orantili:
+    # v3_invest_frac x (ziyaret odulu) x yatirim; yatirim = 1 - (lider-hedef) / (capa-hedef), [0, 1];
+    # capa = ground, yoksa diger drone'larin merkezi. Ayni gerginlik muafiyeti. Aday +1 sutun. 0 = kapali.
+    v3_invest_frac: float = 0.0
+    # D58 (24 Aralik 2026, kullanici onayi): aday basina "en gergin bagim" bilgisi. Tek sutun:
+    # gerginlik x (-kosinus); gerginlik = clip((bag/esik - 0.7) / 0.3, 0, 1) (bag gevsekken sutun 0),
+    # kosinus = adayin hareket yonu ile o bagin diger ucuna dogru yon arasi. +1 = bagi uzatiyor,
+    # -1 = kisaltiyor. Yalnizca bilgi (odul/kural yok). Olcum: kopmalarin ~%40'indan hemen once
+    # gergin drone bagin ters/yan yonune lider oluyor.
+    cand_tension: bool = False
+    # D59 (24 Aralik 2026, kullanici onayi): risk olayi kalan adima da baglanir: (esik - bag) / hiz
+    # <= event_risk_steps ise karar ani (oran kosuluna EK). Esik 200'de 0.9 orani 4 adim, esik 50'de
+    # 1 adim birakiyordu; Free drone'a sira gelmeden bag kopuyordu. 0 = kapali.
+    event_risk_steps: float = 0.0
+    # D62 (24 Aralik 2026, kullanici): "kopma gec gelmesin". Agin en gergin gerekli bagi v3_tension_from'u
+    # astiktan sonra UZADIGI her adimda ORTAK ceza (herkese, kopma bileseni): v3_stretch_frac x (ziyaret
+    # odulu) x uzama / (1 - v3_tension_from). from'dan kopmaya kadar germenin toplami = frac x ziyaret odulu;
+    # gevsemede iade YOK (D34 potansiyeli iade ediyordu: "germek bedava, yalnizca kopmak pahali"). 0 = kapali.
+    v3_stretch_frac: float = 0.0
+    # D62: o bagin ucundaki drone kendi hareketiyle partnerinden uzaklastiysa bir sonraki adimda karar ani
+    # ("gercekten devam mi?"), gerdigi surece her adim. Kural/veto yok.
+    stretch_event: bool = False
+    # D63 (25 Aralik 2026, kullanici karari): karar degistirme maliyeti kisiye degil TUM EKIBE yazilir.
+    # True: bir adimda yapilan her gorev degisikliginin bedeli o an acik olan butun gecislerin degisim
+    # bilesenine eklenir. False: yalniz degistiren drone'un gecisine (D7'den beri eski davranis).
+    switch_shared: bool = False
+    # D64 (25 Aralik 2026): kopma bileseninde Huber esigi. 1.0 = eski (smooth L1). Kopma cezasi -2..-9.5
+    # arasinda; esik 1 iken buyuk hata dogrusal bolgede kalir ve seyrek ceza ortalamaya dogru sikisir
+    # (olcum: kopmaya 10 adim kala tahmin -0.85, gerceklesen -7.2). Odul DEGISMEZ, yalniz kayip.
+    disc_huber_delta: float = 1.0
     # D39: ayni hedefe birden cok lider gidebilir (ilk varan ziyaret eder, digerleri bosa duser).
     shared_goals: bool = False
     # Kume kodlayicilari (D20): tum hedefler / tum drone'lar
@@ -201,7 +254,20 @@ class AgentConfig:
 
     @property
     def cand_dim(self) -> int:
-        return 32 + (6 if self.cand_links else 0) + (6 if self.cand_team else 0)
+        return self.cand_cols()["end"]
+
+    def cand_cols(self) -> Dict[str, int]:
+        """Secmeli aday sutunlarinin yeri (-1 = yok). Yeni sutunlar hep SONA eklenir (genisletme)."""
+        c = 32 + (6 if self.cand_links else 0) + (6 if self.cand_team else 0)
+        out = {"home": -1, "tight": -1, "carry": -1, "invest": -1, "tension": -1}
+        for name, on, w in (("home", self.home_action, 1), ("tight", self.relay_tight > 0, 1),
+                            ("carry", self.v3_carry_frac > 0, 2), ("invest", self.v3_invest_frac > 0, 1),
+                            ("tension", self.cand_tension, 1)):
+            if on:
+                out[name] = c
+                c += w
+        out["end"] = c
+        return out
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -377,7 +443,8 @@ def anchored_nodes(node_pos: np.ndarray, allowed: Sequence[int], thr: float, anc
 
 def compute_relay_point(node_pos: np.ndarray, leader_idx: int, exclude: Set[int],
                         thr: Optional[float] = None, anchor: Optional[int] = None,
-                        sibs: Optional[Sequence[int]] = None, me: Optional[int] = None) -> np.ndarray:
+                        sibs: Optional[Sequence[int]] = None, me: Optional[int] = None,
+                        hold: float = 0.0) -> np.ndarray:
     """Lider ile, liderin ekibi disindaki en yakin ag dugumunun orta noktasi (kural, D10).
     thr verilirse (D38) aday dugumler capaya bagli bilesenle sinirlanir.
     sibs verilirse (D47) ayni liderin relay'leri (me dahil) taban dugum - lider hattini ESIT
@@ -397,12 +464,17 @@ def compute_relay_point(node_pos: np.ndarray, leader_idx: int, exclude: Set[int]
             best_idx, best_d = j, d
     if best_idx is None:
         return leader_pos.copy()
+    base = node_pos[best_idx]
+    rank, m = 0, 1
     if sibs is not None and me is not None and len(sibs) > 1:
-        base = node_pos[best_idx]
         order = sorted((int(x) for x in sibs), key=lambda x: (float(np.linalg.norm(node_pos[x] - base)), x))
-        frac = (order.index(int(me)) + 1) / (len(order) + 1.0)
-        return base + frac * (leader_pos - base)
-    return (leader_pos + node_pos[best_idx]) / 2.0
+        rank, m = order.index(int(me)), len(order)
+    elif hold <= 0:
+        return (leader_pos + base) / 2.0
+    frac = (rank + 1) / (m + 1.0)
+    if hold > 0 and best_d > 1e-9:                 # D52: tabandan itibaren aralik en cok `hold`
+        frac = min(frac, (rank + 1) * float(hold) / best_d)
+    return base + frac * (leader_pos - base)
 
 
 def chain_structure(dist: np.ndarray, anchor: Optional[int]) -> Tuple[np.ndarray, np.ndarray, np.ndarray, int]:
@@ -483,6 +555,7 @@ class Snapshot:
     ground: Optional[np.ndarray] = None      # (2,) yer istasyonu; None -> yok
     visits_required: int = 1
     cooldown: int = 0
+    tight: Optional[np.ndarray] = None       # (N,) bool: Relay "tam gergin" kipinde mi (D54)
 
     def __post_init__(self) -> None:
         m = self.goal_pos.shape[0]
@@ -511,6 +584,7 @@ class Snapshot:
             "goal_need": np.asarray(self.goal_need).astype(np.int8),
             "goal_cool": np.minimum(np.asarray(self.goal_cool), 32000).astype(np.int16),
             "step": np.int32(self.step),
+            **({"tight": np.asarray(self.tight).astype(np.int8)} if self.tight is not None else {}),
         }
 
     @classmethod
@@ -528,6 +602,7 @@ class Snapshot:
             goal_need=np.asarray(d["goal_need"], np.int64), goal_cool=np.asarray(d["goal_cool"], np.float64),
             ground=None if ground is None else np.asarray(ground, np.float64).reshape(2),
             visits_required=int(visits_required), cooldown=int(cooldown),
+            tight=(np.asarray(d["tight"], bool) if d.get("tight") is not None else None),
         )
 
 
@@ -617,6 +692,39 @@ class Features:
         self.follower_of = np.where(follows, snap.leader, -1)
         self.followers = np.array([int((self.follower_of == v).sum()) for v in range(n)]) if n else np.zeros(0, int)
         self.cur_point, self.cur_valid = self._current_points()
+        # D54-D56: gergin kip, zincir ucu, lider tasima, liderin hedef yatirimi
+        self.tight = ((np.asarray(snap.tight, bool) if getattr(snap, "tight", None) is not None
+                       else np.zeros(n, bool)) & (snap.role == RELAY))
+        root = np.arange(n)
+        for v in range(n):
+            x, seen = v, 0
+            while seen <= n and snap.role[x] in (SLAVE, RELAY) and snap.leader[x] >= 0:
+                x, seen = int(snap.leader[x]), seen + 1
+            root[v] = x
+        self.root = root
+        lead_ok = (snap.role == LEADER) & (snap.target >= 0) & (snap.target < m)
+        self.carry = (snap.role == RELAY) & (root != np.arange(n)) & lead_ok[root] if n else np.zeros(0, bool)
+        self.invest = np.zeros(n)
+        for d in np.flatnonzero(lead_ok):
+            g = int(snap.target[d])
+            if self.has_ground:
+                a = snap.ground
+            elif n > 1:
+                a = (snap.pos.sum(0) - snap.pos[d]) / (n - 1)
+            else:
+                continue
+            base = float(np.linalg.norm(gp[g] - a))
+            if base > 1e-6:
+                self.invest[d] = float(np.clip(1.0 - self.dist_gu[g, d] / base, 0.0, 1.0))
+        self.pen_on = bool(self.ratio <= float(getattr(cfg, "carry_free_ratio", 0.97)))
+        # D58: drone basina en gergin MST bagi (uzunluk, diger uc)
+        self.tens_len = np.zeros(n)
+        self.tens_nb = np.full(n, -1, dtype=np.int64)
+        if getattr(cfg, "cand_tension", False) and nn_ > 1:
+            for a_, b_, w_ in mst_edges(self.dist_nn):
+                for x_, y_ in ((a_, b_), (b_, a_)):
+                    if x_ < n and w_ > self.tens_len[x_]:
+                        self.tens_len[x_], self.tens_nb[x_] = w_, y_
         if cfg.chain_features:
             depth, pmax, up, _ = chain_structure(self.dist_nn, n if self.has_ground else None)
             self.chain = np.column_stack([
@@ -624,6 +732,18 @@ class Features:
                 np.minimum(pmax[:n] / thr, 2.0) / 2.0,
                 np.minimum(up[:n] / thr, 2.0) / 2.0,
             ])
+
+    def leave_flags(self, owner: np.ndarray, kind: np.ndarray, ref: np.ndarray) -> np.ndarray:
+        """D55: aday, tasinan lideri birakiyor mu (gerginlik muafiyeti HARIC, 0/1)."""
+        out = self.carry[owner] & (kind != KEEP)
+        rel = (kind == KRELAY) | (kind == KRELAYT)
+        same = np.zeros(owner.shape[0], dtype=bool)
+        same[rel] = self.root[ref[rel]] == self.root[owner[rel]]
+        return (out & ~same).astype(float)
+
+    def invest_flags(self, owner: np.ndarray, kind: np.ndarray) -> np.ndarray:
+        """D56: aday, liderin hedefini birakiyorsa kaybedilen yatirim [0, 1] (muafiyet haric)."""
+        return np.where(kind != KEEP, self.invest[owner], 0.0)
 
     # ------------------------------------------------------------------ #
     def _current_points(self) -> Tuple[np.ndarray, np.ndarray]:
@@ -863,6 +983,8 @@ class Features:
             owner.append(d); kind.append(KEEP); ref.append(-1)
             if s.role[d] != FREE:
                 owner.append(d); kind.append(KFREE); ref.append(-1)
+            if getattr(cfg, "home_action", False) and not (s.role[d] == RELAY and s.leader[d] < 0):
+                owner.append(d); kind.append(KHOME); ref.append(-1)
             if m and free_idx.size:
                 gs = free_idx
                 if s.role[d] == LEADER and 0 <= s.target[d] < m:
@@ -876,8 +998,11 @@ class Features:
                     continue
                 if not (s.role[d] == SLAVE and s.leader[d] == v):
                     owner.append(d); kind.append(KSLAVE); ref.append(v)
-                if not (s.role[d] == RELAY and s.leader[d] == v):
+                mine = s.role[d] == RELAY and s.leader[d] == v
+                if not (mine and not self.tight[d]):
                     owner.append(d); kind.append(KRELAY); ref.append(v)
+                if getattr(cfg, "relay_tight", 0.0) > 0 and not (mine and self.tight[d]):
+                    owner.append(d); kind.append(KRELAYT); ref.append(v)
         owner_a = np.asarray(owner, dtype=np.int64)
         kind_a = np.asarray(kind, dtype=np.int64)
         ref_a = np.asarray(ref, dtype=np.int64)
@@ -888,8 +1013,22 @@ class Features:
         n = s.n
         R = owner.shape[0]
         f = np.zeros((R, self.cfg.cand_dim))
-        f[np.arange(R), kind] = 1.0                       # 0..4 tur
+        cols = self.cfg.cand_cols()
+        base_kind = kind < 5
+        f[np.flatnonzero(base_kind), kind[base_kind]] = 1.0   # 0..4 tur
         f[:, 5] = kind != KEEP                            # degisim mi
+        k_home = kind == KHOME
+        if k_home.any():                                  # D53: tur sutunu
+            f[k_home, cols["home"]] = 1.0
+        k_tight = kind == KRELAYT
+        if k_tight.any():                                 # D54: relay turu + "gergin" sutunu
+            f[k_tight, KRELAY] = 1.0
+            f[k_tight, cols["tight"]] = 1.0
+        if cols["carry"] >= 0 and R:                      # D55
+            f[:, cols["carry"]] = self.carry[owner]
+            f[:, cols["carry"] + 1] = self.leave_flags(owner, kind, ref) * float(self.pen_on)
+        if cols["invest"] >= 0 and R:                     # D56
+            f[:, cols["invest"]] = self.invest_flags(owner, kind) * float(self.pen_on)
         me = s.pos[owner]
         pt = np.zeros((R, 2))
         ok = np.zeros(R, dtype=bool)
@@ -897,8 +1036,10 @@ class Features:
         pt[k_keep], ok[k_keep] = self.cur_point[owner[k_keep]], self.cur_valid[owner[k_keep]]
         k_lead = kind == KLEADER
         pt[k_lead], ok[k_lead] = s.goal_pos[ref[k_lead]], True
-        k_ur = (kind == KSLAVE) | (kind == KRELAY)
+        k_ur = (kind == KSLAVE) | (kind == KRELAY) | k_tight
         pt[k_ur], ok[k_ur] = s.pos[ref[k_ur]], True
+        if k_home.any():
+            pt[k_home], ok[k_home] = (self.nodes[n] if self.has_ground else s.pos.mean(axis=0)), True
         f[:, 6:10] = _rel_block(me, pt, ok, thr)
         if k_lead.any():
             g = ref[k_lead]
@@ -927,8 +1068,8 @@ class Features:
             f[k_ur, 18] = np.minimum(self.followers[v], 4) / 4.0
             f[k_ur, 19:23] = _rel_block(me[k_ur], self.cur_point[v], self.cur_valid[v], thr)
         f[k_keep, 23] = np.minimum(s.t_role[owner[k_keep]], TIME_CAP) / TIME_CAP
+        dest = np.where(ok[:, None], pt, me)
         if getattr(self.cfg, "cand_links", False) and R:  # D43
-            dest = np.where(ok[:, None], pt, me)
             ks = kind == KSLAVE
             if ks.any():
                 vv = s.pos[ref[ks]]
@@ -938,14 +1079,16 @@ class Features:
                 scale = np.where(dd > hold, hold / np.maximum(dd, 1e-9), 1.0)
                 dest[ks] = vv + dv * scale[:, None]
             anchor_idx = n if self.has_ground else None
-            for i in np.flatnonzero(kind == KRELAY):
+            for i in np.flatnonzero((kind == KRELAY) | k_tight):
                 o_, v_ = int(owner[i]), int(ref[i])
                 excl = {o_} | {int(x) for x in np.flatnonzero(self.follower_of == v_)}
                 if getattr(self.cfg, "relay_anchor", False):
                     sb = None
                     if getattr(self.cfg, "relay_spread", False):
                         sb = sorted({o_} | {int(x) for x in np.flatnonzero((self.follower_of == v_) & (s.role == RELAY))})
-                    dest[i] = compute_relay_point(self.nodes, v_, excl, thr, anchor_idx, sb, o_)
+                    hold = (float(getattr(self.cfg, "relay_tight", 0.0)) if kind[i] == KRELAYT
+                            else float(getattr(self.cfg, "relay_hold", 0.0)))
+                    dest[i] = compute_relay_point(self.nodes, v_, excl, thr, anchor_idx, sb, o_, hold * thr)
                 else:
                     dest[i] = compute_relay_point(self.nodes, v_, excl)
             nn_ = self.nodes.shape[0]
@@ -972,7 +1115,7 @@ class Features:
             after = nl + np.where(keep, 0.0, to_lead.astype(float) - own_lead.astype(float))
             sup = float(((s.role == SLAVE) | (s.role == RELAY)).sum())
             own_sup = ((s.role == SLAVE) | (s.role == RELAY))[owner]
-            to_sup = (kind == KSLAVE) | (kind == KRELAY)
+            to_sup = (kind == KSLAVE) | (kind == KRELAY) | (kind == KRELAYT)
             sup_after = sup + np.where(keep, 0.0, to_sup.astype(float) - own_sup.astype(float))
             f[:, c0] = nl / n
             f[:, c0 + 1] = after / n
@@ -988,6 +1131,14 @@ class Features:
                 comp = anchored_nodes(self.nodes, rest, thr, n if self.has_ground else None)
                 cut[d] = (len(rest) - len(comp)) / n
             f[:, c0 + 5] = cut[owner]
+        if cols["tension"] >= 0 and R:                    # D58
+            t = np.clip((self.tens_len[owner] / thr - 0.7) / 0.3, 0.0, 1.0)
+            nb = self.tens_nb[owner]
+            mv = dest - me
+            to = self.nodes[np.maximum(nb, 0)] - me
+            den = np.linalg.norm(mv, axis=1) * np.linalg.norm(to, axis=1)
+            cos = np.where(den > 1e-9, (mv * to).sum(1) / np.maximum(den, 1e-9), 0.0)
+            f[:, cols["tension"]] = np.where(nb >= 0, -t * cos, 0.0)
         f[:, 28] = np.minimum(self.followers[owner], 4) / 4.0
         f[:, 29] = self.articulation[owner]
         f[:, 30] = float(self.has_ground)
@@ -1009,7 +1160,12 @@ class VirtualRoles:
     """
 
     def __init__(self, snap: Snapshot, node_pos: np.ndarray, relay_anchor: bool = False,
-                 shared_goals: bool = False, keep_team: bool = False, relay_spread: bool = False) -> None:
+                 shared_goals: bool = False, keep_team: bool = False, relay_spread: bool = False,
+                 relay_hold: float = 0.0, relay_tight: float = 0.0) -> None:
+        self.relay_hold = float(relay_hold)
+        self.relay_tight = float(relay_tight)
+        self.tight = (np.asarray(snap.tight, bool).copy() if getattr(snap, "tight", None) is not None
+                      else np.zeros(snap.n, bool))
         self.keep_team = keep_team
         self.relay_spread = relay_spread
         self.relay_anchor = relay_anchor
@@ -1039,6 +1195,8 @@ class VirtualRoles:
             return True
         if kind == KFREE:
             return self.role[d] != FREE
+        if kind == KHOME:                          # D53: zaten capaya donuyorsa gecersiz
+            return not (self.role[d] == RELAY and self.leader[d] < 0)
         if kind == KLEADER:
             if self.shared_goals:                 # D39: Visited olmayan her hedef, kendi hedefi haric
                 return (self.goal_state[ref] != 2
@@ -1051,8 +1209,9 @@ class VirtualRoles:
             return not (self.role[d] == SLAVE and self.leader[d] == ref)
         # Bu adimda Slave olan drone'a Relay atanamaz: motor relay'i slave'den once
         # isler; liderin _free_uav'i relay'i hemen dusurur.
-        return (not (self.role[d] == RELAY and self.leader[d] == ref)
-                and self.new_kind.get(ref) != KSLAVE)
+        mine = self.role[d] == RELAY and self.leader[d] == ref
+        same = mine and bool(self.tight[d]) == (kind == KRELAYT)
+        return not same and self.new_kind.get(ref) != KSLAVE
 
     def _release(self, d: int, new_kind: int) -> None:
         g = int(self.target[d])
@@ -1065,6 +1224,7 @@ class VirtualRoles:
         self.leader[d] = -1
         self.relay[d] = np.nan
         self.role[d] = FREE
+        self.tight[d] = False
         if self.keep_team:                        # D45: takipciler bagli kalir
             return
         stage = APPLY_STAGE[new_kind]
@@ -1088,17 +1248,25 @@ class VirtualRoles:
             self.goal_state[ref] = 1
         elif kind == KSLAVE:
             self.role[d], self.leader[d] = SLAVE, ref
-        elif kind == KRELAY:
+        elif kind in (KRELAY, KRELAYT):
             self.role[d], self.leader[d] = RELAY, ref
+            self.tight[d] = kind == KRELAYT
             exclude = {d} | {x for x in range(len(self.role))
                              if self.role[x] in (SLAVE, RELAY) and self.leader[x] == ref}
             if self.relay_anchor:
                 sb = None
                 if self.relay_spread:
                     sb = [x for x in range(len(self.role)) if self.role[x] == RELAY and self.leader[x] == ref]
-                point = compute_relay_point(self.node_pos, ref, exclude, self.thr, self.anchor, sb, d)
+                hold = self.relay_tight if kind == KRELAYT else self.relay_hold
+                point = compute_relay_point(self.node_pos, ref, exclude, self.thr, self.anchor, sb, d,
+                                            hold * self.thr)
             else:
                 point = compute_relay_point(self.node_pos, ref, exclude)
+            self.relay[d] = point
+        elif kind == KHOME:                        # D53: lidersiz Relay, nokta = capa
+            n = len(self.role)
+            point = (self.node_pos[self.anchor] if self.anchor is not None else self.node_pos[:n].mean(axis=0)).copy()
+            self.role[d], self.leader[d] = RELAY, -1
             self.relay[d] = point
         self.new_kind[d] = kind
         return point
@@ -1230,17 +1398,57 @@ class StratifiedReplay:
     2018). Ornekleme hafizadaki tum gecislerden esit olasiliklidir (yerine koyarak);
     gruplar dolunca her grup esit temsil edilir."""
 
-    def __init__(self, capacity: int, seed: int = 0) -> None:
+    def __init__(self, capacity: int, seed: int = 0, mode: str = "esit", fresh: float = 0.5) -> None:
         self.capacity = int(capacity)
         self.buckets: Dict[str, List[Transition]] = {}
         self.seen: Dict[str, int] = {}
         self.total = 0
         self.rng = random.Random(seed)
+        # D65 (25 Aralik 2026): mode "oranli". Grup kotasi = kapasite x (0.5 / grup sayisi + 0.5 x grubun
+        # uretim payi): yarisi esit taban (kolay kosul unutulmaz), yarisi uretilen deneyimle orantili (odak
+        # ornekleme ogrenmeye yansir). Her grubun kotasinin `fresh` kadari EN SON gelenler (sirali), kalani
+        # sirali kisimdan dusenlerin rezervuaridir. "esit" = D34 davranisi (degismedi).
+        if mode not in ("esit", "oranli"):
+            raise ValueError(f"replay mode: {mode}")
+        self.mode, self.fresh_share = mode, float(fresh)
+        self.fresh: Dict[str, collections.deque] = {}
+        self.old_seen: Dict[str, int] = {}
+        self.total_seen = 0
 
     def __len__(self) -> int:
         return self.total
 
+    def _append_oranli(self, t: Transition, key: str) -> None:
+        f = self.fresh.setdefault(key, collections.deque())
+        r = self.buckets.setdefault(key, [])
+        self.seen[key] = self.seen.get(key, 0) + 1
+        self.total_seen += 1
+        q = self.capacity * (0.5 / len(self.fresh) + 0.5 * self.seen[key] / self.total_seen)
+        qf = max(1, int(q * self.fresh_share))
+        qr = max(0, int(q) - qf)
+        f.append(t)
+        self.total += 1
+        while len(f) > qf:                               # siralidan dusen -> rezervuar adayi
+            old = f.popleft()
+            self.total -= 1
+            self.old_seen[key] = self.old_seen.get(key, 0) + 1
+            if len(r) < qr:
+                r.append(old)
+                self.total += 1
+            elif qr > 0:
+                j = self.rng.randrange(self.old_seen[key])
+                if j < len(r):
+                    r[j] = old
+        while len(r) > qr:                               # kota kuculduyse rastgele at
+            j = self.rng.randrange(len(r))
+            r[j] = r[-1]
+            r.pop()
+            self.total -= 1
+
     def append(self, t: Transition, key: str = "") -> None:
+        if self.mode == "oranli":
+            self._append_oranli(t, key)
+            return
         b = self.buckets.setdefault(key, [])
         self.seen[key] = self.seen.get(key, 0) + 1
         if self.total < self.capacity:
@@ -1261,6 +1469,17 @@ class StratifiedReplay:
                 b[j] = t
 
     def sample(self, n: int, rng: random.Random) -> List[Transition]:
+        if self.mode == "oranli":
+            keys = [k for k in self.fresh if self.fresh[k] or self.buckets[k]]
+            cum = list(itertools.accumulate(len(self.fresh[k]) + len(self.buckets[k]) for k in keys))
+            out = []
+            for _ in range(n):
+                i = rng.randrange(cum[-1])
+                g = bisect.bisect_right(cum, i)
+                i -= cum[g - 1] if g else 0
+                f = self.fresh[keys[g]]
+                out.append(f[i] if i < len(f) else self.buckets[keys[g]][i - len(f)])
+            return out
         keys = [k for k in self.buckets if self.buckets[k]]
         cum = list(itertools.accumulate(len(self.buckets[k]) for k in keys))
         out = []
@@ -1271,6 +1490,8 @@ class StratifiedReplay:
         return out
 
     def sizes(self) -> Dict[str, int]:
+        if self.mode == "oranli":
+            return {k: len(self.fresh[k]) + len(self.buckets[k]) for k in self.fresh}
         return {k: len(v) for k, v in self.buckets.items()}
 
 
@@ -1358,7 +1579,13 @@ class Learner:
             nq_t = self.target(nobs, ngset, ngmask, nuset, numask, ncands)
             nq = nq_t.gather(1, a_star.view(-1, 1, 1).expand(-1, 1, N_COMP)).squeeze(1)
             y = rewards + (disc * (1.0 - dones)).unsqueeze(1) * nq
-        per = F.smooth_l1_loss(q_a, y, reduction="none").mean(0)            # bilesen basina
+        el = F.smooth_l1_loss(q_a, y, reduction="none")                     # (B,K)
+        dd = float(getattr(cfg, "disc_huber_delta", 1.0))
+        if dd != 1.0:                                                       # D64: yalniz kopma bileseni
+            ci = COMPONENTS.index("disconnect")
+            hub = F.huber_loss(q_a[:, ci], y[:, ci], delta=dd, reduction="none")
+            el = torch.cat([el[:, :ci], hub.unsqueeze(1), el[:, ci + 1:]], dim=1)
+        per = el.mean(0)                                                    # bilesen basina
         loss = per.sum()
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
@@ -1439,12 +1666,21 @@ def widen_learner(old: Learner, new_cfg: AgentConfig) -> Learner:
     if extra < 0:
         raise ValueError("Genisletme: gozlem kuculemez")
     key = "obs_enc.0.weight"
+    ckey = "cand_enc.0.weight"                      # aday sutunlari da SONA eklenir (D53-D56)
+    c_extra = new_cfg.cand_dim - old.cfg.cand_dim
+    if c_extra < 0:
+        raise ValueError("Genisletme: aday kuculemez")
     new = Learner(new_cfg)
 
     def pad(v: torch.Tensor) -> torch.Tensor:
         w = torch.zeros((v.shape[0], v.shape[1] + extra), dtype=v.dtype)
         w[:, :O_old] = v[:, :O_old]
         w[:, O_old + extra:] = v[:, O_old:]
+        return w
+
+    def cpad(v: torch.Tensor) -> torch.Tensor:
+        w = torch.zeros((v.shape[0], v.shape[1] + c_extra), dtype=v.dtype)
+        w[:, :v.shape[1]] = v
         return w
 
     for src, dst in ((old.online, new.online), (old.target, new.target)):
@@ -1455,6 +1691,8 @@ def widen_learner(old: Learner, new_cfg: AgentConfig) -> Learner:
                 nsd[k] = v.clone()
             elif k == key:
                 nsd[k] = pad(v)
+            elif k == ckey:
+                nsd[k] = cpad(v)
             else:
                 raise ValueError(f"Genisletme: beklenmeyen sekil {k}")
         dst.load_state_dict(nsd)
@@ -1462,10 +1700,10 @@ def widen_learner(old: Learner, new_cfg: AgentConfig) -> Learner:
     names = [n for n, _ in old.online.named_parameters()]
     osd = old.optimizer.state_dict()
     for i, st in osd["state"].items():
-        if names[i] == key:
+        if names[i] in (key, ckey):
             for m in ("exp_avg", "exp_avg_sq"):
-                if m in st:
-                    st[m] = pad(st[m])
+                if m in st and st[m].shape != dict(new.online.named_parameters())[names[i]].shape:
+                    st[m] = pad(st[m]) if names[i] == key else cpad(st[m])
     new.optimizer.load_state_dict(osd)
     new.updates = old.updates
     return new

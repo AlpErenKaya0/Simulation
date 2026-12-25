@@ -504,6 +504,14 @@ class SimulationEngine:
     def _apply_relay_assignment(self, assignment: RelayAssignment) -> None:
         uav = self._get_uav(assignment.uav_id)
         leader = self._get_uav(assignment.leader_id)
+        # D53: lidersiz Relay ("capaya don"). Yalnizca algoritma home_action aciyorsa ve leader_id = -1 ise.
+        if (uav is not None and leader is None and assignment.leader_id == -1
+                and getattr(self.algorithm, "home_action", False)):
+            self._free_uav(uav)
+            uav.state = "Relay"
+            uav.my_leader = None
+            uav.target_position = assignment.target_position.to_vector()
+            return
         if uav is None or leader is None or uav is leader:
             return
         # D38: ayni liderin relay'i icin yalnizca nokta guncellenir; ekibi dagitilmaz.

@@ -9,8 +9,12 @@ Ayni komut kaldigi yerden devam eder (hafiza bos baslar).
 """
 from __future__ import annotations
 
+import csv
+import hashlib
+import json
 import os
 import shutil
+import subprocess
 import random
 import signal
 import time
@@ -66,8 +70,34 @@ ANA_CONDITIONS = [f"{e}|{v}|{g}|{t}|{u}|{m}"
 # zor35 (23 Aralik 2026): ana kumenin acilmayan kismi -- 3 ve 5 drone, esik 50 / 100 / 200 (288 kosul).
 # Soru: bu hucreler, egitim yalnizca onlara verilince ogrenilebiliyor mu?
 ZOR35_CONDITIONS = [c for c in ANA_CONDITIONS if c.split("|")[3] != "500" and c.split("|")[4] in ("3", "5")]
-CONDITION_SETS = {"zor": PILOT_CONDITIONS, "karma": KARMA_CONDITIONS, "kucuk": KUCUK_CONDITIONS,
-                  "orta": ORTA_CONDITIONS, "ana": ANA_CONDITIONS, "zor35": ZOR35_CONDITIONS}
+# ground5 (23 Aralik 2026): hic acilmayan hucre -- ground var, 5 drone, esik 50 / 100 / 200 (72 kosul).
+GROUND5_CONDITIONS = [c for c in ZOR35_CONDITIONS if c.split("|")[2] == "var" and c.split("|")[4] == "5"]
+# yok35 (24 Aralik 2026): ground yok, 3 ve 5 drone, esik 50 / 100 / 200 (144 kosul). Vaka E / F olcum hucresi.
+YOK35_CONDITIONS = [c for c in ZOR35_CONDITIONS if c.split("|")[2] == "yok"]
+
+
+def _temsil() -> List[str]:
+    """D60 (24 Aralik 2026): 576 kosulu temsil eden 26 kosul, sifirdan egitim icin. Her (ground, esik
+    50/100/200, drone 2/3/5) hucresi bir kez, 5 drone'lu hucreler iki kez; hedef sayisi, ziyaret tipi ve
+    ortam donusumlu. Esik 500 icin iki kosul (kontrol satiri)."""
+    envs = ("duvarli_ruzgarli", "duvarsiz_ruzgarsiz", "duvarli_ruzgarsiz", "duvarsiz_ruzgarli")
+    out, i = [], 0
+    for g in ("var", "yok"):
+        for a, t in enumerate((50, 100, 200)):
+            for b, u in enumerate((2, 3, 5)):
+                m = (3, 5, 10)[(a + b + (g == "yok")) % 3]
+                v = ("tek", "coklu")[(a + b + (g == "yok")) % 2]
+                out.append(f"{envs[i % 4]}|{v}|{g}|{t}|{u}|{m}"); i += 1
+                if u == 5:
+                    m2 = {3: 10, 5: 3, 10: 5}[m]
+                    out.append(f"{envs[i % 4]}|{'coklu' if v == 'tek' else 'tek'}|{g}|{t}|{u}|{m2}"); i += 1
+    return out + ["duvarli_ruzgarli|coklu|var|500|5|10", "duvarsiz_ruzgarsiz|tek|yok|500|2|5"]
+
+
+TEMSIL_CONDITIONS = _temsil()
+CONDITION_SETS = {"temsil": TEMSIL_CONDITIONS, "yok35": YOK35_CONDITIONS, "zor": PILOT_CONDITIONS, "karma": KARMA_CONDITIONS, "kucuk": KUCUK_CONDITIONS,
+                  "orta": ORTA_CONDITIONS, "ana": ANA_CONDITIONS, "zor35": ZOR35_CONDITIONS,
+                  "ground5": GROUND5_CONDITIONS}
 
 BASE = dict(reward_version=3, chain_features=True, n_step=5)
 VARIANTS: Dict[str, Dict] = {
@@ -101,6 +131,69 @@ VARIANTS: Dict[str, Dict] = {
     "v6g_bilgi": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
                       relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
                       keep_team=True, v3_disc=1.0, relay_spread=True, cand_team=True),
+    # D52 + D53 (kullanici onerisi): relay "uzayip dur" + "capaya don" eylemi
+    "v6h": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                keep_team=True, v3_disc=1.0, relay_spread=True, cand_team=True, relay_hold=0.85, home_action=True),
+    # D54 / D55 / D56 (kullanici, 24 Aralik): v6h + TEK degisiklik (hangisi ise yariyor ayri olculsun)
+    "v6h_gergin": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                       relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                       keep_team=True, v3_disc=1.0, relay_spread=True, cand_team=True, relay_hold=0.85,
+                       home_action=True, relay_tight=0.95),
+    "v6h_tasima": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                       relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                       keep_team=True, v3_disc=1.0, relay_spread=True, cand_team=True, relay_hold=0.85,
+                       home_action=True, v3_carry_frac=0.3),
+    "v6h_yatirim": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                        relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                        keep_team=True, v3_disc=1.0, relay_spread=True, cand_team=True, relay_hold=0.85,
+                        home_action=True, v3_invest_frac=0.3),
+    # D58 + D59 (kullanici onayi): en gergin bag bilgisi + kalan adima bagli risk olayi (4 adim, yineleme 2)
+    "v6h_bag": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                    relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                    keep_team=True, v3_disc=1.0, relay_spread=True, cand_team=True, relay_hold=0.85,
+                    home_action=True, cand_tension=True, event_risk_steps=4.0, event_risk_repeat=2),
+    # D58 + D59, v6g_bilgi uzerine (D52/D53 olmadan): kontrol kolu v6g_bilgi ile temiz kiyas
+    "v6g_bag": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                    relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                    keep_team=True, v3_disc=1.0, relay_spread=True, cand_team=True,
+                    cand_tension=True, event_risk_steps=4.0, event_risk_repeat=2),
+    # D60 sifirdan iki kol: sade = v6f + capaya don; tam = + ekip bilgisi, guvenli/gergin relay, gergin bag
+    # bilgisi, kalan adima bagli risk olayi. Kisiye yazilan cezalar (D55, D56) ikisinde de YOK (ortak odul).
+    "s_sade": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                   relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                   keep_team=True, v3_disc=1.0, relay_spread=True, home_action=True),
+    "s_tam": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                  relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                  keep_team=True, v3_disc=1.0, relay_spread=True, home_action=True, cand_team=True,
+                  relay_hold=0.85, relay_tight=0.95, cand_tension=True, event_risk_steps=4.0, event_risk_repeat=2),
+    # D62: s_tam + tehlike bolgesinde germe cezasi (ortak, iadesiz, toplam yarim ziyaret) + geren drone'a karar ani
+    "s_tam_gerg": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                       relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                       keep_team=True, v3_disc=1.0, relay_spread=True, home_action=True, cand_team=True,
+                       relay_hold=0.85, relay_tight=0.95, cand_tension=True, event_risk_steps=4.0, event_risk_repeat=2,
+                       v3_stretch_frac=0.5, stretch_event=True),
+    # v7 (25 Aralik 2026): bilimsel duzenli pilot. Iki kol ayni tohum, ayni butce, sifirdan.
+    #   v7_ref = bugunku yapi (s_tam ile ayni ajan), sabit lr 1e-4.
+    #   v7_pkt = v7_ref + D63 (degisim bedeli ekibe) + D64 (kopma bileseninde Huber esigi 10).
+    # Paketin egitim duzeni parcalari (D65 oranli hafiza, D57 karisik menzil) PilotConfig'tedir.
+    "v7_ref": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                   relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                   keep_team=True, v3_disc=1.0, relay_spread=True, home_action=True, cand_team=True,
+                   relay_hold=0.85, relay_tight=0.95, cand_tension=True, event_risk_steps=4.0, event_risk_repeat=2,
+                   lr=1e-4),
+    "v7_pkt": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                   relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                   keep_team=True, v3_disc=1.0, relay_spread=True, home_action=True, cand_team=True,
+                   relay_hold=0.85, relay_tight=0.95, cand_tension=True, event_risk_steps=4.0, event_risk_repeat=2,
+                   lr=1e-4, switch_shared=True, disc_huber_delta=10.0),
+    # v7_egt (25 Aralik 2026 01:00, kullanici): paket ama degisim bedeli KISIDE kalir (D63 kapali). Kollar arasi
+    # fark yalniz egitim duzeni: D64 kopma kaybi + (PilotConfig) D65 oranli hafiza + D57 karisik menzil.
+    "v7_egt": dict(BASE, event_decisions=True, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
+                   relay_anchor=True, shared_goals=True, v3_disc_scaled=True, event_stagger=True, cand_links=True,
+                   keep_team=True, v3_disc=1.0, relay_spread=True, home_action=True, cand_team=True,
+                   relay_hold=0.85, relay_tight=0.95, cand_tension=True, event_risk_steps=4.0, event_risk_repeat=2,
+                   lr=1e-4, disc_huber_delta=10.0),
     # ablasyonlar: v6'dan tek bir degisiklik kapali
     "v6_olaysiz": dict(BASE, v3_stall_total=6.0, v3_tension=1.0, v3_tension_from=0.9,
                        relay_anchor=True, shared_goals=True),
@@ -148,6 +241,14 @@ class PilotConfig:
     # D51: ogrenme hizi bolumler boyunca agent.lr'den lr_end'e dogrusal iner (0 = sabit, eski davranis).
     # Gerekce: uc kosuda tepe yaptiktan sonra gerileme goruldu.
     lr_end: float = 0.0
+    # D57 (24 Aralik 2026): egitim bolumlerinin bu payi, kosulun mufredat seviyesi ne olursa olsun TAM
+    # menzilde kosar (mufredat ilerlemesine sayilmaz). Tez: yakin menzilde ogrenilen iyimser deger tam
+    # menzile tasiniyor; ag uzak durumlarin gercek sonucunu gormeli. 0 = kapali.
+    reach_full_share: float = 0.0
+    # D65: hafiza kurali. "esit" = D34 (grup basina esit kota, rezervuar). "oranli" = kota yarisi esit
+    # taban + yarisi uretim payi; her grubun replay_fresh kadari en son gelenler.
+    replay_mode: str = "esit"
+    replay_fresh: float = 0.5
     agent: Dict = field(default_factory=dict)
 
     @classmethod
@@ -156,9 +257,9 @@ class PilotConfig:
 
 
 EP = ["episode", "cond", "world_index", "epsilon", "reach", "end", "success", "disconnect", "timeout", "steps", "max_steps",
-      "visited", "coverage", "decision_changes", "decision_points", "stall_steps", "seconds", "updates", "recoveries", "r_recover"]
+      "visited", "coverage", "decision_changes", "decision_points", "stall_steps", "seconds", "updates", "recoveries", "r_recover", "carry_leaves", "goal_drops"]
 VAL = ["episode", "cond", "world_index", "end", "success", "disconnect", "timeout", "steps", "max_steps",
-       "visited", "coverage", "decision_changes", "decision_points", "stall_steps", "seconds", "recoveries", "r_recover"]
+       "visited", "coverage", "decision_changes", "decision_points", "stall_steps", "seconds", "recoveries", "r_recover", "carry_leaves", "goal_drops"]
 KEYS = ("end", "success", "disconnect", "timeout", "steps", "visited", "coverage", "max_steps", "decision_changes")
 
 
@@ -181,11 +282,54 @@ def _episode(weights_path: str, stamp: int, cond_key: str, split: str, index: in
     row = {k: res.row[k] for k in KEYS}
     row.update(cond=cond_key, world_index=index, decision_points=int(le.get("decision_points", 0)),
                stall_steps=int(le.get("stall_steps", 0)), recoveries=int(le.get("recoveries", 0)),
-               r_recover=round(float(le.get("r_recover", 0.0)), 4), seconds=round(time.perf_counter() - t0, 3))
+               r_recover=round(float(le.get("r_recover", 0.0)), 4),
+               carry_leaves=int(le.get("carry_leaves", 0)), goal_drops=int(le.get("goal_drops", 0)), seconds=round(time.perf_counter() - t0, 3))
     return {"row": row, "transitions": list(alg.replay.data) if training else []}
 
 
-def run(p: PilotConfig, runs_dir: str = "runs") -> None:
+KOD_DOSYALARI = ("algorithms/model.py", "algorithms/reinforcementagent.py", "simulation_engine.py", "train_pilot.py")
+KOD_KLASORLERI = ("experiments", "simulation_core", "simulation_app/domain")
+DEFTER = ["zaman", "kosu", "olay", "varyant", "tohum", "bolum", "isci", "kod_ozeti", "ajan_ozeti", "duzen_ozeti",
+          "git_commit", "git_kirli", "not"]
+
+
+def code_hash(base: str = ".") -> str:
+    """Egitimi etkileyen kaynak dosyalarin ozeti (kosu ortasinda kod degisikligini yakalamak icin)."""
+    files = [f for f in KOD_DOSYALARI if os.path.isfile(os.path.join(base, f))]
+    for d in KOD_KLASORLERI:
+        dd = os.path.join(base, d)
+        if os.path.isdir(dd):
+            files += [os.path.join(d, f) for f in sorted(os.listdir(dd)) if f.endswith(".py")]
+    h = hashlib.sha256()
+    for f in sorted(files):
+        h.update(f.encode())
+        with open(os.path.join(base, f), "rb") as fh:
+            h.update(fh.read())
+    return h.hexdigest()[:16]
+
+
+def _digest(d: Dict) -> str:
+    return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _git() -> tuple:
+    try:
+        c = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", *KOD_DOSYALARI, *KOD_KLASORLERI],
+                               capture_output=True, text=True, timeout=10).stdout.strip()
+        return c, int(bool(dirty))
+    except Exception:
+        return "", -1
+
+
+def config_guard(saved_agent: Dict, wanted_agent: Dict) -> List[str]:
+    """Kayittaki ajan ayari ile config.json'daki ajan ayari arasindaki farklar (bos = ayni)."""
+    keys = sorted(set(saved_agent) | set(wanted_agent))
+    return [f"{k}: kayit={saved_agent.get(k)!r} config={wanted_agent.get(k)!r}" for k in keys
+            if saved_agent.get(k) != wanted_agent.get(k)]
+
+
+def run(p: PilotConfig, runs_dir: str = "runs", allow_code_change: bool = False) -> None:
     import torch
 
     torch.set_num_threads(4)
@@ -205,19 +349,47 @@ def run(p: PilotConfig, runs_dir: str = "runs") -> None:
     state_path = os.path.join(root, "durum.json")
     state = read_json(state_path, {"episode": 0, "round": 0, "train_seconds": 0.0, "next_eval": 0, "done": False})
     latest = os.path.join(root, "model", "latest.pt")
+    kod = code_hash()
+    surum_path = os.path.join(root, "surum.json")
     if os.path.exists(latest):
         learner, _ = load_checkpoint(latest, with_optimizer=True)
+        # Ayar korumasi (25 Aralik 2026): iscilerin kullandigi ajan ayari KAYITTAN gelir. config.json elle
+        # degistirilip kayittan devam edilirse yeni ayar sessizce uygulanmaz (sifir_s_tam_gerg hatasi).
+        diff = config_guard(learner.cfg.to_dict(), agent.to_dict())
+        if diff:
+            log("HATA: kayittaki ajan ayari config.json ile ayni degil; egitim baslatilmadi:\n  " + "\n  ".join(diff))
+            raise SystemExit(2)
+        eski = read_json(surum_path, {}).get("kod_ozeti")
+        if eski and eski != kod and not allow_code_change:
+            log(f"HATA: kod kosu basladigindan beri degisti ({eski} -> {kod}); egitim baslatilmadi. "
+                "Bilerek devam icin --kod-degisikligine-izin.")
+            raise SystemExit(3)
     else:
         learner = Learner(agent, seed=_seed(p.seed, "init"))
         write_json(os.path.join(root, "soy.json"), {"init": None, "note": "sifirdan (rastgele baslangic)"})
     weights_path = os.path.join(root, "model", "oyuncu.pt")
-    replay = StratifiedReplay(p.replay_capacity, seed=_seed(p.seed, "replay", state["round"]))
+    replay = StratifiedReplay(p.replay_capacity, seed=_seed(p.seed, "replay", state["round"]),
+                              mode=p.replay_mode, fresh=p.replay_fresh)
+    commit, dirty = _git()
+    surum = read_json(surum_path, {})
+    if not surum:
+        write_json(surum_path, {"kod_ozeti": kod, "git_commit": commit, "git_kirli": dirty,
+                                "ajan_ozeti": _digest(agent.to_dict())})
+    duzen = {k: v for k, v in asdict(p).items() if k not in ("agent", "name", "workers")}
+    _append_csv(os.path.join(runs_dir, "defter.csv"), DEFTER, [{
+        "zaman": time.strftime("%Y-%m-%d %H:%M:%S"), "kosu": p.name,
+        "olay": "devam" if state["episode"] else "basladi", "varyant": p.variant, "tohum": p.seed,
+        "bolum": state["episode"], "isci": p.workers, "kod_ozeti": kod, "ajan_ozeti": _digest(agent.to_dict()),
+        "duzen_ozeti": _digest(duzen), "git_commit": commit, "git_kirli": dirty,
+        "not": "hafiza bos basliyor" if state["episode"] else ""}])
     rng = random.Random(_seed(p.seed, "central", state["round"]))
     signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     caf = _start_caffeinate()
     log(f"Basladi: varyant {p.variant}, {len(p.conditions)} kosul, bolum {state['episode']}/{p.episodes}, "
         f"{p.workers} isci, olay {agent.event_decisions}, durma {agent.v3_stall_total}, "
-        f"risk {agent.v3_tension}@{agent.v3_tension_from}, relay {agent.relay_anchor}, ortak {agent.shared_goals}. "
+        f"risk {agent.v3_tension}@{agent.v3_tension_from}, relay {agent.relay_anchor}, ortak {agent.shared_goals}, "
+        f"lr {agent.lr}, degisim ortak {agent.switch_shared}, kopma huber {agent.disc_huber_delta}, "
+        f"hafiza {p.replay_mode}/{p.replay_capacity}, tam menzil payi {p.reach_full_share}, kod {kod}. "
         + ("Uyku engeli etkin." if caf else "UYARI: caffeinate yok."))
 
     def eps_at(ep: int) -> float:
@@ -268,6 +440,12 @@ def run(p: PilotConfig, runs_dir: str = "runs") -> None:
             f"(kosullar: {'/'.join(parts)}), kopma %{100 * np.mean([r['disconnect'] for r in rows]):.0f}, "
             f"zaman asimi %{100 * np.mean([r['timeout'] for r in rows]):.0f}, "
             f"hareketsiz adim %{100 * sum(r['stall_steps'] for r in rows) / steps:.0f}")
+        sz = replay.sizes()
+        if sz:                                          # hafizanin ici: 5 drone'lu ground'lu gruplarin payi
+            tot = max(1, sum(sz.values()))
+            zor = sum(v for k, v in sz.items() if k.split("|")[1] == "var" and k.split("|")[3] == "5")
+            log(f"  HAFIZA bolum {state['episode']}: {tot} gecis, {len(sz)} grup, en kucuk grup %{100 * min(sz.values()) / tot:.1f}, "
+                f"en buyuk %{100 * max(sz.values()) / tot:.1f}, ground var + 5 drone gruplari %{100 * zor / tot:.1f}")
 
     t_seg = time.time()
     try:
@@ -290,10 +468,17 @@ def run(p: PilotConfig, runs_dir: str = "runs") -> None:
                     wts = []
                     for c in p.conditions:
                         rec = state["reach_recent"].get(c, [])
-                        wts.append(0.05 + (1.0 - (float(np.mean(rec)) if rec else 0.5)) + (1.0 - state["reach"][c]))
+                        # D61: menzil mufredati yalniz ground'lu hedefleri etkiler (worlds.goal_layout); ground
+                        # yok kosullari bastan beri tam menzildedir, menzil terimi onlar icin 0 sayilir.
+                        reach = 1.0 if Condition.from_key(c).ground == "yok" else state["reach"][c]
+                        wts.append(0.05 + (1.0 - (float(np.mean(rec)) if rec else 0.5)) + (1.0 - reach))
                     jobs = [(g, pick.choices(p.conditions, weights=wts)[0] if pick.random() < p.focus else c)
                             for g, c in jobs]
                 used = {g: reach_at(state["episode"], key) for g, key in jobs}
+                if p.reach_full_share > 0:
+                    for g, _ in jobs:
+                        if random.Random(_seed(p.seed, "full", g)).random() < p.reach_full_share:
+                            used[g] = 1.0
                 futs = [ex.submit(_episode, weights_path, stamp, key, "train", g, p.world_master, eps,
                                   _seed(p.seed, "explore", g), True, used[g])
                         for g, key in jobs]
